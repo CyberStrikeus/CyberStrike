@@ -12,6 +12,9 @@ import { Log } from "@/util/log"
 
 export namespace Ripgrep {
   const log = Log.create({ service: "ripgrep" })
+  // Bound the one-time rg download so a blocked/slow network fails fast with an actionable error
+  // instead of hanging the first grep/glob call until the OS default.
+  const DOWNLOAD_TIMEOUT = 60_000
   const Stats = z.object({
     elapsed: z.object({
       secs: z.number(),
@@ -151,7 +154,13 @@ export namespace Ripgrep {
       const filename = `ripgrep-${version}-${config.platform}.${config.extension}`
       const url = `https://github.com/BurntSushi/ripgrep/releases/download/${version}/${filename}`
 
-      const response = await fetch(url)
+      const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT) }).catch((err) => {
+        const reason = err?.name === "TimeoutError" ? `timed out after ${DOWNLOAD_TIMEOUT}ms` : (err?.message ?? "network error")
+        throw new Error(
+          `Could not download ripgrep from ${url} (${reason} — likely offline or blocked by a proxy). ` +
+            `Install 'rg' on your PATH, or place the ripgrep binary beside the cyberstrike executable, then retry.`,
+        )
+      })
       if (!response.ok) throw new DownloadFailedError({ url, status: response.status })
 
       const buffer = await response.arrayBuffer()
