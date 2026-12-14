@@ -6,7 +6,7 @@ import path from "path"
 import { UI } from "@/cli/ui"
 import { iife } from "@/util/iife"
 import { Log } from "@/util/log"
-import { withNetworkOptions, resolveNetworkOptions } from "@/cli/network"
+import { withNetworkOptions, resolveNetworkOptions, probeServer } from "@/cli/network"
 import type { Event } from "@cyberstrike-io/sdk/v2"
 import type { EventSource } from "./context/sdk"
 import { win32DisableProcessedInput, win32InstallCtrlCGuard } from "./win32"
@@ -76,6 +76,11 @@ export const TuiThreadCommand = cmd({
       .option("agent", {
         type: "string",
         describe: "agent to use",
+      })
+      .option("new-backend", {
+        type: "boolean",
+        default: false,
+        describe: "Always start a fresh backend even if one is already running on the port (default: attach to it). Use for deliberate isolation.",
       }),
   handler: async (args) => {
     // Keep ENABLE_PROCESSED_INPUT cleared even if other code flips it.
@@ -148,7 +153,23 @@ export const TuiThreadCommand = cmd({
       let customFetch: typeof fetch | undefined
       let events: EventSource | undefined
 
-      if (shouldStartServer) {
+      // If a CyberStrike server is already running on the target port, attach to it as a client instead
+      // of starting a SECOND backend (two backends split in-memory state over one shared DB — the
+      // "backends get mixed up" bug). Loopback only; --new-backend forces a fresh one. Loopback is exempt
+      // from the password gate, so a local attach needs no auth — same mechanism as the server-start
+      // branch below (headerless HTTP+SSE on a loopback url), just pointed at the existing server.
+      const loopbackHost = networkOpts.hostname === "127.0.0.1" || networkOpts.hostname === "localhost"
+      const existing =
+        shouldStartServer && loopbackHost && !args["new-backend"]
+          ? await probeServer(networkOpts.port, networkOpts.hostname)
+          : { running: false as const, url: "" }
+
+      if (existing.running) {
+        url = existing.url
+        UI.println(
+          `Attached to the CyberStrike server already running on :${networkOpts.port}${existing.version ? ` (v${existing.version})` : ""} (--new-backend for a fresh one)`,
+        )
+      } else if (shouldStartServer) {
         // Start HTTP server for external access
         try {
           const server = await client.call("server", networkOpts)

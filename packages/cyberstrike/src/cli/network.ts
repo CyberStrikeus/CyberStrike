@@ -58,3 +58,27 @@ export async function resolveNetworkOptions(args: NetworkOptions) {
 
   return { hostname, port, mdns, mdnsDomain, cors }
 }
+
+// Is a healthy CyberStrike server already listening here? Lets `cyberstrike` (TUI) and `cyberstrike web`
+// attach to / reuse an existing local backend instead of silently starting a SECOND one — two backends
+// would split in-memory state (RoleQueue, SpawnedProfiles, Bus, Server.url for hackbrowser) over one
+// shared DB, which is the "backends get mixed up" confusion. GET /global/health identifies a CyberStrike
+// server specifically (healthy:true + version); loopback is exempt from the password gate, so no auth is
+// needed for the local probe. Lives here (not in server.ts) so the TUI main thread need not import the
+// heavy server module. Best-effort: any error / non-CyberStrike response means "not running".
+export async function probeServer(
+  port: number,
+  hostname: string,
+): Promise<{ running: boolean; url: string; version?: string }> {
+  const host = hostname === "0.0.0.0" || hostname === "::" ? "127.0.0.1" : hostname
+  const url = `http://${host}:${port}`
+  try {
+    const res = await fetch(`${url}/global/health`, { signal: AbortSignal.timeout(600) })
+    if (!res.ok) return { running: false, url }
+    const body = (await res.json().catch(() => undefined)) as { healthy?: boolean; version?: string } | undefined
+    if (body?.healthy === true) return { running: true, url, version: body.version }
+    return { running: false, url }
+  } catch {
+    return { running: false, url }
+  }
+}
