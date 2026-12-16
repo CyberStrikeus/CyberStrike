@@ -28,21 +28,30 @@ export namespace Skill {
   // builds use the in-repo .cyberstrike/skill tree (VERSION "local") and skip this entirely.
   async function ensureInstalledSkills(installedDir: string) {
     if (Installation.VERSION === "local") return
-    if (await Filesystem.isDir(installedDir)) {
-      const entries = await fs.readdir(installedDir).catch(() => [] as string[])
-      if (entries.length > 0) return
-    }
     const url =
       process.env.CYBERSTRIKE_SKILLS_URL ||
       "https://github.com/CyberStrikeus/CyberStrike/releases/download/skills/skills.tar.gz"
+    // A completed install writes this marker LAST, recording the source url. The corpus is treated as
+    // intact only when the marker exists AND matches the current url. This replaces the old
+    // "skip when the dir is non-empty" check, which treated a half-extracted or interrupted corpus
+    // (e.g. a crash/kill mid-`tar`, or a Windows extraction that dropped the WEB tree) as "installed"
+    // forever — so a broken corpus never self-healed and most skills silently failed to load. With the
+    // marker, any incomplete/stale corpus is detected and cleanly reinstalled.
+    const marker = path.join(installedDir, ".corpus-ok")
+    if ((await Bun.file(marker).text().catch(() => "")).trim() === url) return
     const tmp = path.join(Global.Path.cache, "skills.tar.gz")
     try {
-      process.stderr.write("\n  \x1b[36m◆ CyberStrike\x1b[0m — first run: downloading the skill corpus…\n")
+      process.stderr.write("\n  \x1b[36m◆ CyberStrike\x1b[0m — installing the skill corpus…\n")
       const res = await fetch(url)
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       await Bun.write(tmp, res)
+      // Uninstall any partial/stale corpus, then install fresh.
+      await fs.rm(installedDir, { recursive: true, force: true })
+      await fs.mkdir(Global.Path.data, { recursive: true })
       await Bun.$`tar -xzf ${tmp} -C ${Global.Path.data}`.quiet()
       await fs.rm(tmp, { force: true })
+      // Written LAST: if anything above is interrupted the marker is absent and the next run reinstalls.
+      await Bun.write(marker, url)
       process.stderr.write("  \x1b[32m✓\x1b[0m skill corpus ready\n\n")
       log.info("installed skill corpus from release", { version: Installation.VERSION })
     } catch (error) {
@@ -102,8 +111,6 @@ export namespace Skill {
   const EXTERNAL_DIRS = [".claude", ".agents"]
   const EXTERNAL_SKILL_GLOB = new Bun.Glob("skills/**/SKILL.md")
 
-  const CYBERSTRIKE_SKILL_GLOB = new Bun.Glob("{skill,skills}/**/SKILL.md")
-  const SKILL_GLOB = new Bun.Glob("**/SKILL.md")
 
   // Run `fn` over `items` at most `limit` at a time. Skill loading opens each file (parse + read),
   // so loading thousands of external skills with an unbounded Promise.all can exhaust file
@@ -238,15 +245,12 @@ export namespace Skill {
       }
     }
 
-    // Scan .cyberstrike/skill/ directories
+    // Scan .cyberstrike/skill/ and .cyberstrike/skills/ directories
     for (const dir of await Config.directories()) {
-      for await (const match of CYBERSTRIKE_SKILL_GLOB.scan({
-        cwd: dir,
-        absolute: true,
-        onlyFiles: true,
-        followSymlinks: true,
-      })) {
-        await addSkill(match)
+      for (const sub of ["skill", "skills"]) {
+        const root = path.join(dir, sub)
+        if (!(await Filesystem.isDir(root))) continue
+        await mapLimit(await Filesystem.findByName(root, "SKILL.md"), SKILL_LOAD_CONCURRENCY, addSkill)
       }
     }
 
@@ -257,13 +261,10 @@ export namespace Skill {
       const builtinRoot = path.resolve(import.meta.dir, "../../../..")
       const builtinDir = path.join(builtinRoot, ".cyberstrike")
       if (await Filesystem.isDir(builtinDir)) {
-        for await (const match of CYBERSTRIKE_SKILL_GLOB.scan({
-          cwd: builtinDir,
-          absolute: true,
-          onlyFiles: true,
-          followSymlinks: true,
-        })) {
-          await addSkill(match)
+        for (const sub of ["skill", "skills"]) {
+          const root = path.join(builtinDir, sub)
+          if (!(await Filesystem.isDir(root))) continue
+          await mapLimit(await Filesystem.findByName(root, "SKILL.md"), SKILL_LOAD_CONCURRENCY, addSkill)
         }
       }
 
@@ -279,11 +280,11 @@ export namespace Skill {
         path.join(path.dirname(process.execPath), "..", "skill"),
       ]) {
         if (!(await Filesystem.isDir(dir))) continue
-        for await (const match of SKILL_GLOB.scan({ cwd: dir, absolute: true, onlyFiles: true, followSymlinks: true })) {
-          await addSkill(match)
-          bundledFound = true
-        }
-        if (bundledFound) break
+        const matches = await Filesystem.findByName(dir, "SKILL.md")
+        if (matches.length === 0) continue
+        await mapLimit(matches, SKILL_LOAD_CONCURRENCY, addSkill)
+        bundledFound = true
+        break
       }
 
       // Installed skills: XDG data dir. Not bundled in the npm tarball (offensive skill
@@ -293,14 +294,7 @@ export namespace Skill {
       const installedDir = path.join(Global.Path.data, "skill")
       if (!bundledFound) await ensureInstalledSkills(installedDir)
       if (await Filesystem.isDir(installedDir)) {
-        for await (const match of SKILL_GLOB.scan({
-          cwd: installedDir,
-          absolute: true,
-          onlyFiles: true,
-          followSymlinks: true,
-        })) {
-          await addSkill(match)
-        }
+        await mapLimit(await Filesystem.findByName(installedDir, "SKILL.md"), SKILL_LOAD_CONCURRENCY, addSkill)
       }
     }
 
@@ -313,14 +307,7 @@ export namespace Skill {
         log.warn("skill path not found", { path: resolved })
         continue
       }
-      for await (const match of SKILL_GLOB.scan({
-        cwd: resolved,
-        absolute: true,
-        onlyFiles: true,
-        followSymlinks: true,
-      })) {
-        await addSkill(match)
-      }
+      await mapLimit(await Filesystem.findByName(resolved, "SKILL.md"), SKILL_LOAD_CONCURRENCY, addSkill)
     }
 
     // Download and load skills from URLs
@@ -328,14 +315,7 @@ export namespace Skill {
       const list = await Discovery.pull(url)
       for (const dir of list) {
         dirs.add(dir)
-        for await (const match of SKILL_GLOB.scan({
-          cwd: dir,
-          absolute: true,
-          onlyFiles: true,
-          followSymlinks: true,
-        })) {
-          await addSkill(match)
-        }
+        await mapLimit(await Filesystem.findByName(dir, "SKILL.md"), SKILL_LOAD_CONCURRENCY, addSkill)
       }
     }
 
@@ -394,15 +374,16 @@ export namespace Skill {
       }
     }
 
-    // Scan .cyberstrike/skill/ directories
+    const addDirs = (matches: string[]) => {
+      for (const match of matches) dirs.add(path.dirname(match))
+    }
+
+    // Scan .cyberstrike/skill/ and .cyberstrike/skills/ directories
     for (const dir of await Config.directories()) {
-      for await (const match of CYBERSTRIKE_SKILL_GLOB.scan({
-        cwd: dir,
-        absolute: true,
-        onlyFiles: true,
-        followSymlinks: true,
-      })) {
-        dirs.add(path.dirname(match))
+      for (const sub of ["skill", "skills"]) {
+        const root = path.join(dir, sub)
+        if (!(await Filesystem.isDir(root))) continue
+        addDirs(await Filesystem.findByName(root, "SKILL.md"))
       }
     }
 
@@ -411,28 +392,16 @@ export namespace Skill {
       const builtinRoot = path.resolve(import.meta.dir, "../../../..")
       const builtinDir = path.join(builtinRoot, ".cyberstrike")
       if (await Filesystem.isDir(builtinDir)) {
-        for await (const match of CYBERSTRIKE_SKILL_GLOB.scan({
-          cwd: builtinDir,
-          absolute: true,
-          onlyFiles: true,
-          followSymlinks: true,
-        })) {
-          dirs.add(path.dirname(match))
+        for (const sub of ["skill", "skills"]) {
+          const root = path.join(builtinDir, sub)
+          if (!(await Filesystem.isDir(root))) continue
+          addDirs(await Filesystem.findByName(root, "SKILL.md"))
         }
       }
 
       // Installed skills: XDG data dir
       const installedDir = path.join(Global.Path.data, "skill")
-      if (await Filesystem.isDir(installedDir)) {
-        for await (const match of SKILL_GLOB.scan({
-          cwd: installedDir,
-          absolute: true,
-          onlyFiles: true,
-          followSymlinks: true,
-        })) {
-          dirs.add(path.dirname(match))
-        }
-      }
+      if (await Filesystem.isDir(installedDir)) addDirs(await Filesystem.findByName(installedDir, "SKILL.md"))
     }
 
     // Scan additional skill paths from config
@@ -441,14 +410,7 @@ export namespace Skill {
       const expanded = skillPath.startsWith("~/") ? path.join(os.homedir(), skillPath.slice(2)) : skillPath
       const resolved = path.isAbsolute(expanded) ? expanded : path.join(Instance.directory, expanded)
       if (!(await Filesystem.isDir(resolved))) continue
-      for await (const match of SKILL_GLOB.scan({
-        cwd: resolved,
-        absolute: true,
-        onlyFiles: true,
-        followSymlinks: true,
-      })) {
-        dirs.add(path.dirname(match))
-      }
+      addDirs(await Filesystem.findByName(resolved, "SKILL.md"))
     }
 
     // Downloaded skills from URLs
