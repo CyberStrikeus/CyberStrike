@@ -1,3 +1,14 @@
 src/assets/theme.css
 e2e/test-results
 e2e/playwright-report
+
+# Next.js (React web build)
+.next/
+out/
+next-env.d.ts
+
+# Brain UI synced from packages/brain-ui for CS_TIER=saas (never committed here)
+/src/components/cyberstrike/agents.tsx
+/src/components/cyberstrike/workflows.tsx
+/src/app/(admin)/cs/agents/
+/src/app/(admin)/cs/workflows/

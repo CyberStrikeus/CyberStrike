@@ -1,0 +1,819 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Attack Surface — Neural</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+  :root {
+    --bg: #070a10;
+    --bg2: #0a0f17;
+    --panel: #0d131d;
+    --panel2: #111826;
+    --line: #1b2436;
+    --line2: #27324a;
+    --fg: #e4ebf4;
+    --muted: #8793a7;
+    --muted2: #5d6880;
+    --accent: #7c8cff;
+    --domain: #2bc4d6;
+    --host: #7c8cff;
+    --critical: #f04668;
+    --high: #f3883e;
+    --medium: #e8b23a;
+    --low: #45b6e0;
+    --safe: #3fcf8e;
+    --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--font);
+    color: var(--fg);
+    background:
+      radial-gradient(1200px 820px at 62% 44%, #0e1627 0%, rgba(14,22,39,0) 62%),
+      radial-gradient(900px 900px at 50% 120%, #0b1320 0%, rgba(11,19,32,0) 60%),
+      var(--bg);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+  #stage { position: fixed; inset: 0; }
+  svg { width: 100%; height: 100%; display: block; cursor: grab; }
+  svg.panning { cursor: grabbing; }
+  .dot-grid { position: fixed; inset: 0; pointer-events: none;
+    background-image: radial-gradient(rgba(124,140,255,0.055) 1px, transparent 1.4px);
+    background-size: 30px 30px; mask-image: radial-gradient(1100px 760px at 60% 46%, #000 0%, transparent 72%); }
+
+  /* ---- top-left identity ---- */
+  .brand { position: fixed; top: 22px; left: 24px; z-index: 5; pointer-events: none; }
+  .brand h1 { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .brand .eye { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--host);
+    box-shadow: 0 0 10px 1px rgba(124,140,255,0.8); margin-right: 9px; vertical-align: middle; }
+  .brand p { margin: 5px 0 0 16px; font-size: 11.5px; color: var(--muted); letter-spacing: 0.02em; }
+
+  /* ---- top stat strip ---- */
+  .stats { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); z-index: 5;
+    display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 12px;
+    background: rgba(13,19,29,0.72); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .stat { display: flex; flex-direction: column; align-items: center; padding: 4px 14px; min-width: 62px; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat b { font-family: var(--mono); font-size: 16px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; }
+  .stat span { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted2); margin-top: 5px; }
+
+  /* ---- search ---- */
+  .search { position: fixed; top: 22px; right: 24px; z-index: 5; width: 230px; }
+  .search input { width: 100%; padding: 9px 12px 9px 32px; border-radius: 10px; font-family: var(--font);
+    font-size: 12.5px; color: var(--fg); background: rgba(13,19,29,0.72); border: 1px solid var(--line);
+    outline: none; backdrop-filter: blur(10px); transition: border-color .15s, box-shadow .15s; }
+  .search input:focus { border-color: var(--line2); box-shadow: 0 0 0 3px rgba(124,140,255,0.12); }
+  .search input::placeholder { color: var(--muted2); }
+  .search svg.ic { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); width: 13px; height: 13px;
+    stroke: var(--muted2); fill: none; stroke-width: 2; pointer-events: none; }
+
+  /* ---- legend ---- */
+  .legend { position: fixed; bottom: 22px; left: 24px; z-index: 5; display: flex; flex-direction: column; gap: 2px;
+    padding: 9px; border-radius: 12px; background: rgba(13,19,29,0.72); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+  .legend .row { display: flex; align-items: center; gap: 9px; padding: 5px 9px; border-radius: 8px; cursor: pointer;
+    user-select: none; transition: background .12s; }
+  .legend .row:hover { background: var(--panel2); }
+  .legend .row.off { opacity: 0.4; }
+  .legend .row .k { position: relative; width: 10px; height: 10px; border-radius: 50%; }
+  .legend .row .lbl { font-size: 12px; color: var(--fg); min-width: 150px; white-space: nowrap; }
+  .legend .row .ct { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-left: auto; }
+
+  /* ---- zoom controls ---- */
+  .zoom { position: fixed; bottom: 22px; right: 24px; z-index: 5; display: flex; flex-direction: column;
+    border-radius: 11px; overflow: hidden; border: 1px solid var(--line); background: rgba(13,19,29,0.72); backdrop-filter: blur(10px); }
+  .zoom button { width: 38px; height: 38px; display: grid; place-items: center; background: transparent; border: none;
+    color: var(--muted); cursor: pointer; transition: background .12s, color .12s; font-size: 17px; }
+  .zoom button:hover { background: var(--panel2); color: var(--fg); }
+  .zoom button + button { border-top: 1px solid var(--line); }
+  .zoom button svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; }
+
+  /* ---- detail panel ---- */
+  .detail { position: fixed; top: 0; right: 0; bottom: 0; width: 372px; z-index: 8; padding: 22px;
+    background: linear-gradient(180deg, rgba(14,20,32,0.96), rgba(10,15,24,0.96)); border-left: 1px solid var(--line);
+    backdrop-filter: blur(16px); transform: translateX(104%); transition: transform .32s cubic-bezier(.22,.61,.36,1);
+    display: flex; flex-direction: column; gap: 16px; overflow-y: auto; }
+  .detail.open { transform: translateX(0); }
+  .detail .close { position: absolute; top: 16px; right: 16px; width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--line);
+    background: transparent; color: var(--muted); cursor: pointer; display: grid; place-items: center; font-size: 15px; }
+  .detail .close:hover { color: var(--fg); background: var(--panel2); }
+  .detail .kind { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.14em; color: var(--muted2); }
+  .detail h2 { margin: 2px 0 0; font-size: 18px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.28; padding-right: 30px; }
+  .badge { display: inline-flex; align-items: center; gap: 7px; align-self: flex-start; padding: 5px 11px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 600; letter-spacing: 0.03em; }
+  .badge .d { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .kv { display: flex; flex-direction: column; gap: 11px; margin-top: 2px; }
+  .kv .item { display: flex; flex-direction: column; gap: 4px; }
+  .kv .item .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted2); }
+  .kv .item .v { font-family: var(--mono); font-size: 12.5px; color: var(--fg); word-break: break-all; }
+  .divider { height: 1px; background: var(--line); margin: 2px 0; }
+  .hint { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); z-index: 4; font-size: 11px; color: var(--muted2);
+    letter-spacing: 0.02em; pointer-events: none; transition: opacity .4s; }
+
+  /* ---- svg element styling ---- */
+  .edge { fill: none; stroke-linecap: round; transition: stroke-opacity .2s, stroke .2s; }
+  .node { cursor: pointer; }
+  .node .core { transition: opacity .2s; }
+  .node .rim { fill: none; transition: stroke-opacity .2s; }
+  .node .glow { pointer-events: none; }
+  .node text { font-family: var(--mono); font-size: 11px; fill: var(--fg); paint-order: stroke; stroke: #05080d;
+    stroke-width: 3.5px; stroke-linejoin: round; pointer-events: none; opacity: 0; transition: opacity .18s; }
+  .node.lbl text, .node:hover text { opacity: 1; }
+  .faded { opacity: 0.12 !important; }
+  .faded text { opacity: 0 !important; }
+  .ring-sel { fill: none; stroke-width: 1.5; }
+
+  /* ---- action buttons ---- */
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px; border-radius: 9px; font-family: var(--font);
+    font-size: 12.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--line2); background: var(--panel2); color: var(--fg);
+    transition: background .14s, border-color .14s, transform .05s; }
+  .btn:hover { border-color: var(--accent); }
+  .btn:active { transform: translateY(1px); }
+  .btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .btn.primary { background: linear-gradient(180deg, #7c8cff, #5a68e6); border-color: #8b99ff; color: #fff; box-shadow: 0 4px 16px rgba(124,140,255,.28); }
+  .btn.primary:hover { filter: brightness(1.07); border-color: #8b99ff; }
+  .btn.safe.on { background: rgba(63,207,142,.14); border-color: var(--safe); color: var(--safe); }
+
+  /* ---- tested cases ---- */
+  .cases-wrap { margin-top: 2px; display: flex; flex-direction: column; gap: 10px; }
+  .cases-head { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; text-transform: uppercase;
+    letter-spacing: 0.12em; color: var(--muted2); }
+  .cases-ct { font-family: var(--mono); }
+  .empty { font-size: 12px; color: var(--muted2); padding: 16px 14px; border: 1px dashed var(--line2); border-radius: 10px;
+    text-align: center; line-height: 1.55; }
+  .case { display: flex; align-items: flex-start; gap: 10px; padding: 10px 11px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--line); }
+  .case .idx { font-family: var(--mono); font-size: 11px; color: var(--muted2); margin-top: 1px; min-width: 16px; }
+  .case .body { flex: 1; min-width: 0; }
+  .case .h { font-size: 12.5px; color: var(--fg); line-height: 1.35; }
+  .case .meta { font-family: var(--mono); font-size: 10.5px; color: var(--muted2); margin-top: 5px; display: flex; align-items: center; flex-wrap: wrap; gap: 0; }
+  .tag { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.02em; color: var(--muted); background: rgba(124,140,255,.09);
+    border: 1px solid var(--line2); padding: 1px 6px; border-radius: 5px; margin-right: 6px; }
+  .tag.agent { color: var(--accent); border-color: rgba(124,140,255,.4); background: rgba(124,140,255,.14); }
+  .run { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px 5px 8px; border-radius: 8px; font-family: var(--font);
+    font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid var(--line2); background: var(--panel); color: var(--fg);
+    white-space: nowrap; transition: border-color .12s, background .12s; }
+  .run:hover { border-color: var(--accent); background: var(--panel2); }
+  .run svg { width: 11px; height: 11px; fill: currentColor; stroke: none; }
+
+  /* ---- mark-safe inline toggle ---- */
+  .badgerow { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .safebtn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 8px; font-family: var(--font);
+    font-size: 11.5px; font-weight: 600; cursor: pointer; border: 1px solid var(--line2); background: var(--panel2); color: var(--muted); white-space: nowrap; transition: .14s; }
+  .safebtn:hover { color: var(--fg); }
+  .safebtn.on { color: var(--safe); border-color: var(--safe); background: rgba(63,207,142,.12); }
+  .safebtn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- agent console (chat) ---- */
+  .chat { display: flex; flex-direction: column; gap: 11px; margin-top: 2px; border-top: 1px solid var(--line); padding-top: 16px; }
+  .chat-head { display: flex; align-items: center; gap: 8px; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted2); }
+  .chat-head .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--safe); box-shadow: 0 0 8px var(--safe); }
+  .chat-thread { display: flex; flex-direction: column; gap: 10px; max-height: 240px; overflow-y: auto; padding-right: 2px; }
+  .msg { display: flex; flex-direction: column; gap: 4px; max-width: 100%; }
+  .msg .who { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--muted2); }
+  .msg .bubble { font-size: 12.5px; line-height: 1.5; padding: 9px 11px; border-radius: 11px; }
+  .msg.agent .bubble { background: var(--panel2); border: 1px solid var(--line); color: var(--fg); border-top-left-radius: 3px; }
+  .msg.you { align-items: flex-end; }
+  .msg.you .bubble { background: rgba(124,140,255,.13); border: 1px solid rgba(124,140,255,.3); color: var(--fg); border-top-right-radius: 3px; }
+  .msg .bubble b { color: var(--accent); font-weight: 600; }
+  .typing span { display: inline-block; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: var(--muted); animation: blink 1s infinite; }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 11px; border-radius: 999px; font-family: var(--font);
+    font-size: 12px; font-weight: 600; cursor: pointer; border: 1px solid var(--line2); background: var(--panel2); color: var(--fg); transition: .14s; }
+  .chip:hover { border-color: var(--accent); }
+  .chip svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .chip.pulse { background: linear-gradient(180deg, #7c8cff, #5a68e6); border-color: #8b99ff; color: #fff; box-shadow: 0 3px 12px rgba(124,140,255,.3); }
+  .composer { display: flex; gap: 8px; align-items: center; }
+  .composer input { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 9px; font-family: var(--font); font-size: 12.5px; color: var(--fg);
+    background: var(--panel); border: 1px solid var(--line2); outline: none; }
+  .composer input:focus { border-color: var(--accent); }
+  .composer input::placeholder { color: var(--muted2); }
+  .sendbtn { width: 34px; height: 34px; flex: none; border-radius: 9px; border: 1px solid var(--line2); background: var(--panel2); color: var(--muted);
+    cursor: pointer; display: grid; place-items: center; transition: .14s; }
+  .sendbtn:hover { color: var(--fg); border-color: var(--accent); }
+  .sendbtn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .pill { font-size: 10px; font-weight: 700; letter-spacing: 0.04em; padding: 3px 8px; border-radius: 999px; white-space: nowrap; margin-top: 1px; }
+  .pill.queued { color: var(--muted); background: rgba(136,147,167,.12); }
+  .pill.testing { color: var(--accent); background: rgba(124,140,255,.15); animation: blink 1s infinite; }
+  .pill.exploitable { color: var(--critical); background: rgba(240,70,104,.15); }
+  .pill.safe { color: var(--safe); background: rgba(63,207,142,.15); }
+  .pill.inconclusive { color: var(--medium); background: rgba(232,178,58,.15); }
+  @keyframes blink { 50% { opacity: .5; } }
+
+  /* ---- right-click context menu ---- */
+  .ctx { position: fixed; z-index: 20; min-width: 196px; padding: 6px; border-radius: 11px; background: rgba(14,20,32,.97);
+    border: 1px solid var(--line2); backdrop-filter: blur(12px); box-shadow: 0 16px 44px rgba(0,0,0,.55);
+    opacity: 0; transform: scale(.96); transform-origin: top left; pointer-events: none; transition: opacity .12s, transform .12s; }
+  .ctx.open { opacity: 1; transform: scale(1); pointer-events: auto; }
+  .ctx .ci { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 7px; font-size: 12.5px; color: var(--fg); cursor: pointer; }
+  .ctx .ci:hover { background: var(--panel2); }
+  .ctx .ci svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ctx .ci.sep { margin-top: 4px; border-top: 1px solid var(--line); padding-top: 11px; }
+  .ctx .ctx-head { padding: 7px 10px 9px; font-size: 10px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted2);
+    border-bottom: 1px solid var(--line); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .safe-mark { pointer-events: none; }
+</style>
+</head>
+<body>
+  <div class="dot-grid"></div>
+  <div id="stage"><svg id="svg"></svg></div>
+
+  <div class="brand">
+    <h1><span class="eye"></span>Attack Surface</h1>
+    <p>Neural projection · webappsecurity.com engagement</p>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="search">
+    <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+    <input id="q" placeholder="Search nodes…" autocomplete="off" spellcheck="false" />
+  </div>
+
+  <div class="legend" id="legend"></div>
+
+  <div class="zoom">
+    <button id="zin" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="zout" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="zfit" title="Fit to view"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  </div>
+
+  <aside class="detail" id="detail">
+    <button class="close" id="dclose">✕</button>
+    <div class="kind" id="dkind"></div>
+    <h2 id="dtitle"></h2>
+    <div class="badgerow"><div id="dbadge"></div><button class="safebtn" id="dsafe"></button></div>
+    <div class="divider"></div>
+    <div class="kv" id="dkv"></div>
+    <div class="cases-wrap">
+      <div class="cases-head"><span>Tested by agent</span><span class="cases-ct" id="dcasesct"></span></div>
+      <div id="dcases"></div>
+    </div>
+    <div class="chat">
+      <div class="chat-head"><span class="dot"></span>Agent console</div>
+      <div class="chat-thread" id="dthread"></div>
+      <div class="chips" id="dchips"></div>
+      <div class="composer">
+        <input id="dinput" placeholder="Ask the agent about this node…" autocomplete="off" spellcheck="false" />
+        <button class="sendbtn" id="dsend"><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+    </div>
+  </aside>
+
+  <div class="hint" id="hint">Scroll to zoom · drag to pan · click <b>or right-click</b> a node · run hypotheses from the panel</div>
+
+<script src="data.js"></script>
+<script>
+  const CATS = window.CATS, SEVCOLOR = window.SEVCOLOR;
+  const SEV = [
+    { key: "critical", label: "Critical", color: SEVCOLOR.critical },
+    { key: "high", label: "High", color: SEVCOLOR.high },
+    { key: "medium", label: "Medium", color: SEVCOLOR.medium },
+    { key: "low", label: "Low", color: SEVCOLOR.low },
+  ];
+  const catOf = kind => CATS.find(c => c.kinds.includes(kind));
+  const STRUCT = new Set(["domain", "subdomain", "ip", "subnet", "service", "cloud"]);
+  const ALWAYS_LABEL = new Set(["domain", "subdomain", "cloud"]);
+  const KINDLABEL = { domain: "Domain", subdomain: "Subdomain", ip: "IP address", subnet: "Subnet", service: "Service / Port", endpoint: "Endpoint / Function", param: "Parameter", cloud: "Cloud resource", vuln: "Vulnerability" };
+
+  const { nodes, links } = window.buildGraph();
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  links.forEach(l => { l.source = byId.get(l.source); l.target = byId.get(l.target); });
+  const adj = new Map(nodes.map(n => [n.id, new Set([n.id])]));
+  links.forEach(l => { adj.get(l.source.id).add(l.target.id); adj.get(l.target.id).add(l.source.id); });
+  // Primary parent = the asset chain (domain→subdomain→ip→service→endpoint→param→vuln); subnet is a side-attribute, so never let it win.
+  const parent = new Map();
+  links.forEach(l => {
+    const cur = parent.get(l.target.id);
+    if (cur === undefined) parent.set(l.target.id, l.source.id);
+    else if (byId.get(cur).kind === "subnet" && l.source.kind !== "subnet") parent.set(l.target.id, l.source.id);
+  });
+  function ancestor(id, kind) { let cur = id, g = 0; while (cur && g++ < 20) { const n = byId.get(cur); if (n && n.kind === kind) return n; cur = parent.get(cur); } return null; }
+  const subnetOf = id => (links.find(l => l.target.id === id && l.source.kind === "subnet") || {}).source;
+  const assetHost = d => (ancestor(d.id, "subdomain") || ancestor(d.id, "domain") || d).label;
+  const vcat = d => d.vcat || categoryOf(d.label);
+  const siblings = d => { const sub = ancestor(d.id, "subdomain"); return nodes.filter(n => n.id !== d.id && n.kind === "vuln" && ancestor(n.id, "subdomain") === sub); };
+  const childrenOf = id => links.filter(l => l.source.id === id).map(l => l.target);
+
+  const svg = d3.select("#svg");
+  const svgEl = svg.node();
+  let W = innerWidth, H = innerHeight;
+
+  const defs = svg.append("defs");
+  const glow = defs.append("filter").attr("id", "soft").attr("x", "-80%").attr("y", "-80%").attr("width", "260%").attr("height", "260%");
+  glow.append("feGaussianBlur").attr("stdDeviation", "4").attr("result", "b");
+  const fm = glow.append("feMerge"); fm.append("feMergeNode").attr("in", "b"); fm.append("feMergeNode").attr("in", "SourceGraphic");
+
+  const root = svg.append("g");
+  const gEdge = root.append("g");
+  const gPulse = root.append("g");
+  const gNode = root.append("g");
+
+  // ---- cluster anchors per category (so each colour forms a lobe) ----
+  const gkeys = CATS.map(c => c.key);
+  const ang = {}; gkeys.forEach((k, i) => ang[k] = (i / gkeys.length) * Math.PI * 2 - Math.PI / 2);
+  const gkey = kind => catOf(kind).key;
+  const aX = d => W / 2 + Math.cos(ang[gkey(d.kind)]) * Math.min(W, H) * 0.34;
+  const aY = d => H / 2 + Math.sin(ang[gkey(d.kind)]) * Math.min(W, H) * 0.34;
+
+  // ---- forces ----
+  const sim = d3.forceSimulation(nodes)
+    .force("link", d3.forceLink(links).id(d => d.id).distance(d => d.target.kind === "vuln" ? 54 : 90).strength(0.5))
+    .force("charge", d3.forceManyBody().strength(-430).distanceMax(520))
+    .force("collide", d3.forceCollide().radius(d => d.r + 13).strength(0.9))
+    .force("x", d3.forceX(d => d.kind === "domain" ? W / 2 : aX(d)).strength(d => d.kind === "domain" ? 0.2 : 0.07))
+    .force("y", d3.forceY(d => d.kind === "domain" ? H / 2 : aY(d)).strength(d => d.kind === "domain" ? 0.2 : 0.07));
+
+  // ---- edges ----
+  const edgeSel = gEdge.selectAll("g.ed").data(links).join("g").attr("class", "ed");
+  edgeSel.append("path").attr("class", "edge under").attr("stroke", "#1a2336").attr("stroke-width", 3).attr("stroke-opacity", 0.5);
+  edgeSel.append("path").attr("class", "edge over").attr("stroke", d => d.target.color).attr("stroke-width", 1).attr("stroke-opacity", 0.4);
+
+  // ---- nodes ----
+  const nodeSel = gNode.selectAll("g.node").data(nodes).join("g")
+    .attr("class", d => "node" + (ALWAYS_LABEL.has(d.kind) ? " lbl" : ""));
+  nodeSel.append("circle").attr("class", "glow").attr("r", d => d.r + 7).attr("fill", d => d.color).attr("opacity", 0.16).attr("filter", "url(#soft)");
+  nodeSel.append("circle").attr("class", "ring-sel sel-ring").attr("r", d => d.r + 6).attr("stroke", d => d.color).attr("stroke-opacity", 0);
+  nodeSel.append("circle").attr("class", "safe-mark").attr("r", d => d.r + 4).attr("fill", "none").attr("stroke", "#3fcf8e")
+    .attr("stroke-width", 2).attr("stroke-opacity", 0).attr("stroke-dasharray", "2 3.5");
+  nodeSel.append("circle").attr("class", "core").attr("r", d => d.r).attr("fill", d => STRUCT.has(d.kind) ? "#0b1120" : d.color);
+  nodeSel.append("circle").attr("class", "rim").attr("r", d => d.r).attr("stroke", d => d.color)
+    .attr("stroke-width", d => STRUCT.has(d.kind) ? 2.2 : 1.4).attr("stroke-opacity", 0.95);
+  nodeSel.filter(d => STRUCT.has(d.kind)).append("circle").attr("r", d => d.r * 0.32).attr("fill", d => d.color);
+  nodeSel.append("text").attr("x", d => d.r + 8).attr("dy", "0.34em").text(d => short(d));
+
+  function short(d) {
+    if (ALWAYS_LABEL.has(d.kind)) return d.label;
+    return d.label.length > 30 ? d.label.slice(0, 29) + "…" : d.label;
+  }
+
+  // ---- interactions ----
+  let selected = null, hoverId = null;
+  const nodeState = new Map(); // id -> { safe, cases:[{h,status,tries,verdict}], gen }
+  function ensureState(id) { if (!nodeState.has(id)) nodeState.set(id, { safe: false, cases: [], gen: 0 }); return nodeState.get(id); }
+
+  const drag = d3.drag()
+    .on("start", (e, d) => { if (!e.active) sim.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+    .on("drag", (e, d) => { const p = cur.invert(d3.pointer(e.sourceEvent, svgEl)); d.fx = p[0]; d.fy = p[1]; })
+    .on("end", (e, d) => { if (!e.active) sim.alphaTarget(0); d.fx = null; d.fy = null; });
+
+  nodeSel.call(drag)
+    .on("mouseenter", (e, d) => { hoverId = d.id; applyFocus(); })
+    .on("mouseleave", () => { hoverId = null; applyFocus(); })
+    .on("click", (e, d) => { e.stopPropagation(); select(d); });
+
+  svg.on("click", () => select(null));
+
+  function applyFocus() {
+    const focus = selected?.id || hoverId;
+    const near = focus ? adj.get(focus) : null;
+    nodeSel.classed("faded", d => near ? !near.has(d.id) : false);
+    edgeSel.classed("faded", l => near ? !(near.has(l.source.id) && near.has(l.target.id)) : false);
+    edgeSel.select(".over").attr("stroke-opacity", l => (focus && near.has(l.source.id) && near.has(l.target.id)) ? 0.95 : 0.42);
+  }
+
+  function select(d) {
+    selected = d;
+    nodeSel.select(".sel-ring").attr("stroke-opacity", n => (d && n.id === d.id) ? 0.9 : 0);
+    applyFocus();
+    const panel = document.getElementById("detail");
+    if (!d) { panel.classList.remove("open"); return; }
+    panel.classList.add("open");
+    document.getElementById("hint").style.opacity = 0;
+    document.getElementById("dkind").textContent = KINDLABEL[d.kind] || d.kind;
+    document.getElementById("dtitle").textContent = d.label;
+    const badge = document.getElementById("dbadge");
+    if (d.kind === "vuln") {
+      const sev = SEV.find(s => s.key === d.sev);
+      badge.innerHTML = `<span class="badge" style="color:${sev.color};background:${hex(sev.color,0.14)}"><span class="d"></span>${sev.label}</span>`;
+    } else {
+      const c = catOf(d.kind);
+      badge.innerHTML = `<span class="badge" style="color:${c.color};background:${hex(c.color,0.14)}"><span class="d"></span>${c.label}</span>`;
+    }
+    const kv = document.getElementById("dkv");
+    const rows = [];
+    if (d.kind === "vuln") {
+      rows.push(["Affected", byId.get(parent.get(d.id))?.label || "—"]);
+      rows.push(["Host", assetHost(d)]);
+      rows.push(["Category", vcat(d)]);
+    } else if (d.kind === "domain") {
+      rows.push(["Subdomains", String(nodes.filter(n => n.kind === "subdomain").length)]);
+      rows.push(["Vulnerabilities", String(nodes.filter(n => n.kind === "vuln").length)]);
+    } else if (d.kind === "subdomain") {
+      rows.push(["Domain", ancestor(d.id, "domain")?.label || "—"]);
+      rows.push(["Resolves to", childrenOf(d.id).filter(n => n.kind === "ip").map(n => n.label).join(", ") || "—"]);
+      rows.push(["Services", String(nodes.filter(n => n.kind === "service" && ancestor(n.id, "subdomain")?.id === d.id).length)]);
+    } else if (d.kind === "ip") {
+      rows.push(["Subnet", subnetOf(d.id)?.label || "—"]);
+      rows.push(["Subdomain", ancestor(d.id, "subdomain")?.label || "—"]);
+      rows.push(["Services", String(childrenOf(d.id).filter(n => n.kind === "service").length)]);
+    } else if (d.kind === "subnet") {
+      rows.push(["Hosts", String(childrenOf(d.id).filter(n => n.kind === "ip").length)]);
+    } else if (d.kind === "service") {
+      rows.push(["Host", assetHost(d)]);
+      rows.push(["Exposure", "Internet-facing"]);
+    } else if (d.kind === "endpoint") {
+      rows.push(["Host", assetHost(d)]);
+      rows.push(["Parameters", String(childrenOf(d.id).filter(n => n.kind === "param").length)]);
+    } else if (d.kind === "param") {
+      rows.push(["Endpoint", byId.get(parent.get(d.id))?.label || "—"]);
+      rows.push(["Host", assetHost(d)]);
+    } else if (d.kind === "cloud") {
+      rows.push(["Account", ancestor(d.id, "cloud")?.label || d.label]);
+    }
+    rows.push(["Connections", String(adj.get(d.id).size - 1)]);
+    kv.innerHTML = rows.map(r => `<div class="item"><div class="k">${r[0]}</div><div class="v">${r[1]}</div></div>`).join("");
+    initCases(d);
+    renderSafeBtn(d);
+    renderCases(d.id);
+    renderChips(d);
+    renderThread(d.id);
+  }
+  document.getElementById("dclose").onclick = () => select(null);
+
+  // ---- action buttons · ready-made test library + agent hypotheses (representative demo) ----
+  const ICON = {
+    spark: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
+    run: '<svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>',
+    focus: '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+    pulse: '<svg viewBox="0 0 24 24"><path d="M2 12h4l2.5-7 5 14 2.5-7H22"/></svg>',
+    explain: '<svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    chain: '<svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1.5 1.5M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1.5-1.5"/></svg>',
+    safe: '<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>',
+  };
+
+  // Curated, ready-made tests that already exist for this object type (deterministic checks / WSTG / tooling).
+  const LIB_BY_KIND = {
+    domain: [{ n: "Subdomain enumeration", ref: "amass" }, { n: "Certificate-transparency mine", ref: "crt.sh" }, { n: "DNS zone / AXFR probe", ref: "dig" }, { n: "SPF / DMARC / DKIM audit", ref: "WSTG-CONF-11" }],
+    subdomain: [{ n: "Subdomain-takeover scan", ref: "nuclei" }, { n: "TLS / cipher-suite audit", ref: "testssl" }, { n: "HTTP security-header scan", ref: "nuclei" }, { n: "Virtual-host probing", ref: "ffuf" }],
+    ip: [{ n: "Open-port & service sweep", ref: "nmap" }, { n: "OS / service fingerprint", ref: "nmap -O" }, { n: "Known-CVE correlation", ref: "nuclei" }],
+    subnet: [{ n: "Host-discovery sweep", ref: "nmap -sn" }, { n: "Live-service mapping", ref: "masscan" }, { n: "Reverse-DNS harvest", ref: "dnsx" }],
+    service: [{ n: "TLS / cipher-suite audit", ref: "testssl" }, { n: "Default-credential probe", ref: "hydra" }, { n: "Version-exploit match", ref: "searchsploit" }, { n: "Banner / config audit", ref: "nmap NSE" }],
+    endpoint: [{ n: "HTTP method enumeration", ref: "WSTG-CONF-06" }, { n: "Injection probing", ref: "WSTG-INPV" }, { n: "AuthN / AuthZ test", ref: "WSTG-ATHZ-01" }, { n: "Rate-limit test", ref: "WSTG-ATHN-04" }],
+    param: [{ n: "Injection fuzzing", ref: "ffuf" }, { n: "Type-juggling test", ref: "custom" }, { n: "Parameter-pollution test", ref: "custom" }, { n: "Boundary-case fuzz", ref: "custom" }],
+    cloud: [{ n: "Public-access / ACL audit", ref: "prowler" }, { n: "IAM over-permission scan", ref: "scoutsuite" }, { n: "Exposed-key / secret scan", ref: "trufflehog" }, { n: "Resource-policy review", ref: "custom" }],
+  };
+  function lib(d) {
+    if (d.kind !== "vuln") return LIB_BY_KIND[d.kind] || LIB_BY_KIND.endpoint;
+    const m = {
+      "SQL Injection": [{ n: "Error-based SQLi", ref: "WSTG-INPV-05" }, { n: "Boolean-blind SQLi", ref: "sqlmap" }, { n: "Time-based blind SQLi", ref: "sqlmap" }, { n: "UNION-based extraction", ref: "WSTG-INPV-05" }],
+      "Cross-site Scripting": [{ n: "Reflected XSS probe", ref: "WSTG-INPV-01" }, { n: "Stored XSS probe", ref: "WSTG-INPV-02" }, { n: "DOM XSS sink trace", ref: "WSTG-CLNT-01" }, { n: "Attribute / JS-context break", ref: "dalfox" }],
+      "Session Management": [{ n: "Session-fixation test", ref: "WSTG-SESS-03" }, { n: "Cookie-attribute audit", ref: "WSTG-SESS-02" }, { n: "Token-entropy analysis", ref: "WSTG-SESS-01" }, { n: "Logout-invalidation test", ref: "WSTG-SESS-06" }],
+      "Rate Limiting": [{ n: "Login brute-force window", ref: "WSTG-ATHN-04" }, { n: "Header-based bypass", ref: "nuclei" }, { n: "IP-rotation bypass", ref: "custom" }],
+      "CORS": [{ n: "Origin-reflection test", ref: "WSTG-CLNT-07" }, { n: "Null-origin test", ref: "nuclei" }, { n: "Credentialed-CORS test", ref: "custom" }],
+      "Security Headers": [{ n: "Clickjacking / X-Frame test", ref: "WSTG-CLNT-09" }, { n: "CSP evaluation", ref: "nuclei" }, { n: "HSTS / cookie-flag audit", ref: "WSTG-CONF-07" }],
+      "Information Disclosure": [{ n: "Verbose-error trigger", ref: "WSTG-ERRH-01" }, { n: "Backup / temp file probe", ref: "ffuf" }, { n: "VCS (.git) exposure", ref: "nuclei" }, { n: "Server-status exposure", ref: "nuclei" }],
+      "Authentication": [{ n: "Credential-stuffing test", ref: "WSTG-ATHN-02" }, { n: "User-enumeration timing", ref: "WSTG-IDNT-04" }, { n: "Password-policy audit", ref: "WSTG-ATHN-07" }, { n: "Reset-token predictability", ref: "WSTG-ATHN-09" }],
+      "Outdated Component": [{ n: "Known-CVE correlation", ref: "nuclei" }, { n: "Default-credential probe", ref: "custom" }, { n: "Version-exploit match", ref: "searchsploit" }],
+      "Access Control": [{ n: "IDOR / object-ref test", ref: "WSTG-ATHZ-04" }, { n: "Forced-browsing /admin", ref: "WSTG-ATHZ-01" }, { n: "Privilege-escalation test", ref: "WSTG-ATHZ-03" }],
+      "Web": [{ n: "Input-fuzzing pass", ref: "ffuf" }, { n: "Parameter-pollution test", ref: "custom" }, { n: "Method-override test", ref: "custom" }],
+    };
+    return m[vcat(d)] || m["Web"];
+  }
+
+  // Extra agent-proposed hypotheses (offensive phrasing) appended on demand.
+  const HYP_BY_KIND = {
+    domain: ["Dangling-CNAME takeover", "Wildcard-cert abuse", "Typosquat / homograph scan"],
+    subdomain: ["Host-header injection", "Orphaned-vhost discovery", "Stale-TLS downgrade"],
+    ip: ["Non-standard-port service", "Chained SSRF to metadata", "Firewall-ACL bypass"],
+    subnet: ["Lateral-host pivot", "Shadow-asset discovery", "Internal-service exposure"],
+    service: ["Protocol-downgrade attack", "Auth-bypass path", "Resource-exhaustion test"],
+    endpoint: ["Mass-assignment abuse", "Method-override bypass", "Business-logic flaw"],
+    param: ["Second-order injection", "Out-of-band exfil", "Unicode-normalization abuse"],
+    cloud: ["Privilege-escalation path", "Cross-account trust abuse", "Public-snapshot exposure"],
+  };
+  function hypPool(d) {
+    if (d.kind !== "vuln") return HYP_BY_KIND[d.kind] || HYP_BY_KIND.endpoint;
+    const m = {
+      "SQL Injection": ["Stacked query via ';'", "Out-of-band DNS exfil", "Second-order injection"],
+      "Cross-site Scripting": ["Mutation-XSS in sanitizer", "Template-injection bridge", "CSP-bypass gadget hunt"],
+      "Session Management": ["Session-puzzling abuse", "JWT alg-confusion", "Concurrent-session replay"],
+      "Rate Limiting": ["Distributed source IPs", "Race-condition on reset", "Slow-drip under threshold"],
+      "CORS": ["Subdomain-wildcard abuse", "Trusted-substring match", "Pre-flight cache poison"],
+      "Security Headers": ["Double-frame clickjack", "MIME-sniff drive-by", "Referrer token leak"],
+      "Information Disclosure": ["Debug-parameter toggle", "Source-map recovery", "Stack-trace path leak"],
+      "Authentication": ["Password-spray sample", "Reset-token reuse", "MFA-bypass path"],
+      "Outdated Component": ["Public PoC adaptation", "Deserialization gadget", "Config-file disclosure"],
+      "Access Control": ["Horizontal account swap", "Mass-assignment abuse", "Function-level check miss"],
+      "Web": ["Content-type juggling", "Boundary-case fuzz", "Unicode-normalization abuse"],
+    };
+    return m[vcat(d)] || m["Web"];
+  }
+
+  // Tests already executed by the agent — pre-populated as completed evidence (no manual Run).
+  function initCases(d) {
+    const st = ensureState(d.id);
+    if (st.init) return st;
+    st.cases = lib(d).map((t, i) => ({ name: t.n, ref: t.ref, src: "lib", status: "done", tries: 3 + Math.floor(Math.random() * 7), verdict: pickVerdict(d, i), idx: i, tok: 0 }));
+    st.init = true;
+    st.chat = [{ role: "agent", text: agentIntro(d, st) }];
+    return st;
+  }
+
+  function pickVerdict(d, i) {
+    const sev = d.sev, r = Math.random();
+    if ((sev === "critical" || sev === "high") && i === 0) return r < 0.62 ? "exploitable" : (r < 0.86 ? "inconclusive" : "safe");
+    if (sev === "critical" || sev === "high") return r < 0.2 ? "exploitable" : (r < 0.55 ? "inconclusive" : "safe");
+    if (sev === "medium") return r < 0.1 ? "exploitable" : (r < 0.45 ? "inconclusive" : "safe");
+    if (!sev) return r < 0.2 ? "exploitable" : (r < 0.5 ? "inconclusive" : "safe");
+    return r < 0.75 ? "safe" : "inconclusive";
+  }
+
+  function renderIfSel(id) { if (selected?.id === id) renderCases(id); }
+
+  function runCase(d, c) {
+    const tok = (c.tok || 0) + 1; c.tok = tok; const live = () => c.tok === tok;
+    c.status = "queued"; c.tries = 0; c.verdict = null; renderIfSel(d.id);
+    setTimeout(() => {
+      if (!live()) return;
+      c.status = "testing"; renderIfSel(d.id);
+      const iv = setInterval(() => { if (!live()) return clearInterval(iv); c.tries++; renderIfSel(d.id); }, 190);
+      setTimeout(() => { clearInterval(iv); if (!live()) return; c.status = "done"; c.verdict = pickVerdict(d, c.idx || 0); renderIfSel(d.id); }, 720 + Math.random() * 900);
+    }, 140);
+  }
+
+  const cap = v => v ? v[0].toUpperCase() + v.slice(1) : "";
+
+  // ---- evidence list (read-only: what the agent already tested) ----
+  function renderCases(id) {
+    const d = byId.get(id); const st = initCases(d);
+    const wrap = document.getElementById("dcases"), ct = document.getElementById("dcasesct");
+    const cases = st.cases;
+    const ex = cases.filter(c => c.verdict === "exploitable").length;
+    ct.textContent = cases.length + " checks" + (ex ? " · " + ex + " exploitable" : "");
+    if (!cases.length) { wrap.innerHTML = `<div class="empty">No checks recorded for this ${d.kind}.</div>`; return; }
+    wrap.innerHTML = cases.map((c, i) => {
+      const pill = (c.status === "queued" || c.status === "idle") ? `<span class="pill queued">Queued</span>`
+        : c.status === "testing" ? `<span class="pill testing">Testing…</span>`
+          : `<span class="pill ${c.verdict}">${cap(c.verdict)}</span>`;
+      const tag = c.src === "agent" ? `<span class="tag agent">agent</span>` : `<span class="tag">${c.ref}</span>`;
+      const extra = c.status === "done" ? ` · ${c.tries} payloads · ${c.verdict === "exploitable" ? "confirmed" : c.verdict === "safe" ? "no signal" : "review"}`
+        : c.status === "testing" ? ` · ${c.tries} payloads` : " · queued";
+      return `<div class="case"><div class="idx">${String(i + 1).padStart(2, "0")}</div><div class="body"><div class="h">${c.name}</div><div class="meta">${tag}${extra}</div></div>${pill}</div>`;
+    }).join("");
+  }
+
+  // ---- agent console ----
+  function agentIntro(d, st) {
+    if (d.kind !== "vuln") {
+      const v = siblings(d).length;
+      return `Scoped to <b>${d.label}</b> (${(KINDLABEL[d.kind] || d.kind).toLowerCase()}). ${st.cases.length} checks on record${v ? `, ${v} related findings nearby` : ""}. <b>Pulse</b> to correlate and surface attack paths.`;
+    }
+    const ex = st.cases.filter(c => c.verdict === "exploitable").length;
+    const clean = st.cases.filter(c => c.verdict === "safe").length;
+    return `Ran <b>${st.cases.length} checks</b> for ${vcat(d)} on ${assetHost(d)} — ${ex ? `<b>${ex} exploitable</b>` : "none confirmed exploitable"}, ${clean} clean. <b>Pulse</b> to correlate with related findings.`;
+  }
+  function pulseText(d, fresh) {
+    const sib = siblings(d).sort(() => Math.random() - 0.5).slice(0, 2).map(n => n.label);
+    const chain = sib.length ? ` Plausible chain with <b>${sib[0]}</b>${sib[1] ? ` and <b>${sib[1]}</b>` : ""} on ${assetHost(d)}.` : "";
+    const spawned = fresh.length ? ` Spawned <b>${fresh.length} new hypothes${fresh.length === 1 ? "is" : "es"}</b> — testing now.` : " No new vectors beyond the current set.";
+    return `Correlated <b>${d.label}</b> across ${siblings(d).length} related nodes on ${assetHost(d)}.${chain}${spawned}`;
+  }
+  function explainText(d) {
+    const m = {
+      "SQL Injection": "Input in <b>accountId</b> reaches the SQL layer unparameterised. An attacker can read or alter arbitrary rows — database compromise and auth bypass are in scope.",
+      "Cross-site Scripting": "Reflected input is rendered without encoding, so attacker-supplied script runs in a victim's session — session theft and account actions on their behalf.",
+      "Session Management": "Session identifiers are weak or mishandled, letting an attacker predict, fixate, or replay a valid session and impersonate the user.",
+      "Access Control": "Authorisation is not enforced per-object, so an attacker can reach another user's data or admin functions by changing a reference.",
+      "Authentication": "Weak auth handling (enumeration, weak policy, predictable tokens) lowers the cost of account takeover.",
+      "Information Disclosure": "The app leaks internal detail (stack traces, paths, config) that feeds further targeted attacks.",
+    };
+    return (m[vcat(d)] || `<b>${d.label}</b> — ${d.sev || KINDLABEL[d.kind].toLowerCase()} on ${assetHost(d)}. See the tested cases above for confirmed vectors.`) + " Pulse to check chaining with neighbours.";
+  }
+
+  function pushMsg(d, role, text, typing) {
+    const st = ensureState(d.id); if (!st.chat) st.chat = [];
+    const m = { role, text, typing: !!typing }; st.chat.push(m);
+    if (selected?.id === d.id) renderThread(d.id);
+    return m;
+  }
+  function renderThread(id) {
+    const st = nodeState.get(id); const el = document.getElementById("dthread"); const chat = st?.chat || [];
+    el.innerHTML = chat.map(m => {
+      const body = m.typing ? `<span class="typing"><span></span><span></span><span></span></span>` : m.text;
+      return `<div class="msg ${m.role}"><div class="who">${m.role === "you" ? "You" : "Agent"}</div><div class="bubble">${body}</div></div>`;
+    }).join("");
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // Graph impulse burst along the node's edges — the visual "pulse".
+  function fireImpulses(d) {
+    const own = links.filter(l => l.source.id === d.id || l.target.id === d.id);
+    for (let i = 0; i < 10; i++) { const l = own[i % own.length]; if (l) setTimeout(() => spawn(l, { r: 2.9, o: 1, speed: 0.016, color: d.color }), i * 55); }
+  }
+
+  function pulse(d) {
+    const st = initCases(d);
+    pushMsg(d, "you", "Pulse — correlate this node with related findings and generate exploit hypotheses.");
+    const think = pushMsg(d, "agent", "…", true);
+    fireImpulses(d);
+    setTimeout(() => {
+      const have = new Set(st.cases.map(c => c.name));
+      const pool = hypPool(d).filter(n => !have.has(n));
+      const k = Math.min(pool.length, 1 + Math.floor(Math.random() * 2));
+      const fresh = [];
+      for (let i = 0; i < k; i++) { const name = pool.splice(Math.floor(Math.random() * pool.length), 1)[0]; const c = { name, ref: "agent", src: "agent", status: "idle", tries: 0, verdict: null, idx: st.cases.length, tok: 0 }; st.cases.push(c); fresh.push(c); }
+      think.typing = false; think.text = pulseText(d, fresh);
+      renderThread(d.id); renderIfSel(d.id);
+      fresh.forEach((c, i) => setTimeout(() => runCase(d, c), 220 * i));
+    }, 950);
+  }
+  function explain(d) {
+    pushMsg(d, "you", "Explain this finding and its impact.");
+    const t = pushMsg(d, "agent", "…", true);
+    setTimeout(() => { t.typing = false; t.text = explainText(d); renderThread(d.id); }, 820);
+  }
+  function chain(d) {
+    pushMsg(d, "you", "Can this be chained with neighbouring findings?");
+    const t = pushMsg(d, "agent", "…", true);
+    fireImpulses(d);
+    setTimeout(() => { t.typing = false; t.text = pulseText(d, []); renderThread(d.id); }, 860);
+  }
+  function sendFree(d) {
+    const inp = document.getElementById("dinput"); const v = inp.value.trim(); if (!v) return; inp.value = "";
+    pushMsg(d, "you", v);
+    const t = pushMsg(d, "agent", "…", true);
+    setTimeout(() => { t.typing = false; t.text = `I can <b>Pulse</b> ${d.label} to correlate related nodes, or re-verify a specific check. Try a template below.`; renderThread(d.id); }, 700);
+  }
+
+  function renderChips(d) {
+    const el = document.getElementById("dchips");
+    const chips = [["pulse", ICON.pulse, "Pulse", () => pulse(d)], ["", ICON.explain, "Explain", () => explain(d)], ["", ICON.chain, "Chain", () => chain(d)]];
+    el.innerHTML = "";
+    chips.forEach(c => { const b = document.createElement("button"); b.className = "chip " + c[0]; b.innerHTML = c[1] + "<span>" + c[2] + "</span>"; b.onclick = e => { e.stopPropagation(); c[3](); }; el.appendChild(b); });
+  }
+  function renderSafeBtn(d) {
+    const st = ensureState(d.id); const b = document.getElementById("dsafe");
+    b.className = "safebtn" + (st.safe ? " on" : "");
+    b.innerHTML = ICON.safe + "<span>" + (st.safe ? "Marked safe" : "Mark safe") + "</span>";
+    b.onclick = e => { e.stopPropagation(); st.safe = !st.safe; refreshSafe(); renderSafeBtn(d); if (st.safe) pushMsg(d, "agent", `Marked <b>${d.label}</b> as safe — excluded from the active surface.`); };
+  }
+
+  document.getElementById("dsend").onclick = () => { if (selected) sendFree(selected); };
+  document.getElementById("dinput").addEventListener("keydown", e => { if (e.key === "Enter" && selected) sendFree(selected); });
+  document.getElementById("dinput").addEventListener("click", e => e.stopPropagation());
+
+  function refreshSafe() { nodeSel.select(".safe-mark").attr("stroke-opacity", d => nodeState.get(d.id)?.safe ? 0.9 : 0); }
+
+  // ---- right-click context menu ----
+  const ctxEl = document.createElement("div"); ctxEl.className = "ctx"; document.body.appendChild(ctxEl);
+  function fitTo(d) { const k = 1.7; svg.transition().duration(420).call(zoom.transform, d3.zoomIdentity.translate((W - 372) / 2 - k * d.x, H / 2 - k * d.y).scale(k)); }
+  function openCtx(x, y, d) {
+    select(d);
+    const st = ensureState(d.id);
+    const acts = [
+      [ICON.pulse, "Pulse node", () => pulse(d)],
+      [ICON.explain, "Explain", () => explain(d)],
+      [ICON.safe, st.safe ? "Unmark safe" : "Mark safe", () => { st.safe = !st.safe; refreshSafe(); renderSafeBtn(d); }],
+      [ICON.focus, "Isolate view", () => fitTo(d)],
+    ];
+    ctxEl.innerHTML = `<div class="ctx-head">${d.label}</div>` + acts.map((a, i) => `<div class="ci${i === 3 ? " sep" : ""}">${a[0]}<span>${a[1]}</span></div>`).join("");
+    [...ctxEl.querySelectorAll(".ci")].forEach((el, i) => el.onclick = ev => { ev.stopPropagation(); acts[i][2](); closeCtx(); });
+    ctxEl.style.left = Math.min(x, innerWidth - 214) + "px";
+    ctxEl.style.top = Math.min(y, innerHeight - 210) + "px";
+    ctxEl.classList.add("open");
+  }
+  function closeCtx() { ctxEl.classList.remove("open"); }
+  addEventListener("click", closeCtx);
+  addEventListener("scroll", closeCtx, true);
+  svg.on("contextmenu", e => e.preventDefault());
+  nodeSel.on("contextmenu", (e, d) => { e.preventDefault(); e.stopPropagation(); openCtx(e.clientX, e.clientY, d); });
+
+  function categoryOf(t) {
+    t = t.toLowerCase();
+    if (t.includes("sql")) return "SQL Injection";
+    if (t.includes("xss")) return "Cross-site Scripting";
+    if (t.includes("session") || t.includes("cookie") || t.includes("jsessionid")) return "Session Management";
+    if (t.includes("rate limit")) return "Rate Limiting";
+    if (t.includes("cors")) return "CORS";
+    if (t.includes("header") || t.includes("clickjack")) return "Security Headers";
+    if (t.includes("disclosure") || t.includes("server-status") || t.includes("verbose")) return "Information Disclosure";
+    if (t.includes("password") || t.includes("plaintext") || t.includes("enumeration")) return "Authentication";
+    if (t.includes("tomcat") || t.includes("end-of-life")) return "Outdated Component";
+    if (t.includes("admin")) return "Access Control";
+    return "Web";
+  }
+  function hex(c, a) { const n = parseInt(c.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+  // ---- zoom / pan ----
+  let cur = d3.zoomIdentity;
+  const zoom = d3.zoom().scaleExtent([0.4, 5])
+    .on("start", () => svg.classed("panning", true))
+    .on("zoom", e => { cur = e.transform; root.attr("transform", cur); })
+    .on("end", () => svg.classed("panning", false));
+  svg.call(zoom).on("dblclick.zoom", null);
+
+  document.getElementById("zin").onclick = () => svg.transition().duration(220).call(zoom.scaleBy, 1.4);
+  document.getElementById("zout").onclick = () => svg.transition().duration(220).call(zoom.scaleBy, 1 / 1.4);
+  document.getElementById("zfit").onclick = fit;
+
+  function fit() {
+    const pad = 90;
+    const xs = nodes.map(n => n.x), ys = nodes.map(n => n.y);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const bw = x1 - x0 || 1, bh = y1 - y0 || 1;
+    const k = Math.min((W - 372 - pad * 2) / bw, (H - pad * 2) / bh, 2.2);
+    const tx = (W - 372) / 2 - k * (x0 + x1) / 2;
+    const ty = H / 2 - k * (y0 + y1) / 2;
+    svg.transition().duration(500).call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(k));
+  }
+
+  // ---- search ----
+  document.getElementById("q").addEventListener("input", e => {
+    const q = e.target.value.trim().toLowerCase();
+    if (!q) { nodeSel.classed("faded", false).classed("lbl", d => ALWAYS_LABEL.has(d.kind)); edgeSel.classed("faded", false); applyFocus(); return; }
+    const match = n => n.label.toLowerCase().includes(q);
+    const hit = new Set(nodes.filter(match).map(n => n.id));
+    nodeSel.classed("faded", d => !hit.has(d.id)).classed("lbl", d => ALWAYS_LABEL.has(d.kind) || match(d));
+    edgeSel.classed("faded", l => !(hit.has(l.source.id) && hit.has(l.target.id)));
+  });
+
+  // ---- pulses (subtle traveling impulses) ----
+  const pulses = [];
+  function spawn(link, opts = {}) {
+    pulses.push({ link, t: 0, speed: opts.speed || 0.006 + Math.random() * 0.003, r: opts.r || 1.9, o: opts.o || 0.5, color: opts.color || link.target.color });
+  }
+  let acc = 0;
+  function animate(now) {
+    const dt = Math.min(50, now - (animate.last || now)); animate.last = now;
+    acc += dt;
+    if (acc > 620) { acc = 0; spawn(links[Math.floor(Math.random() * links.length)]); }
+    // focus node emits brighter impulses on its own edges
+    const focus = selected?.id || hoverId;
+    if (focus && Math.random() < 0.22) {
+      const own = links.filter(l => l.source.id === focus || l.target.id === focus);
+      if (own.length) spawn(own[Math.floor(Math.random() * own.length)], { r: 2.6, o: 0.95, speed: 0.012 });
+    }
+    for (let i = pulses.length - 1; i >= 0; i--) { pulses[i].t += pulses[i].speed * (dt / 16.6); if (pulses[i].t >= 1) pulses.splice(i, 1); }
+    const sel = gPulse.selectAll("circle").data(pulses, (d, i) => d.__k || (d.__k = Math.random()));
+    sel.exit().remove();
+    sel.enter().append("circle").merge(sel)
+      .attr("r", d => d.r)
+      .attr("fill", d => d.color)
+      .attr("opacity", d => d.o * Math.sin(d.t * Math.PI))
+      .attr("cx", d => d.link.source.x + (d.link.target.x - d.link.source.x) * d.t)
+      .attr("cy", d => d.link.source.y + (d.link.target.y - d.link.source.y) * d.t);
+    requestAnimationFrame(animate);
+  }
+
+  // ---- tick ----
+  sim.on("tick", () => {
+    edgeSel.selectAll("path").attr("d", function () {
+      const l = d3.select(this.parentNode).datum();
+      return `M${l.source.x},${l.source.y}L${l.target.x},${l.target.y}`;
+    });
+    nodeSel.attr("transform", d => `translate(${d.x},${d.y})`);
+  });
+
+  // settle, then frame + fit
+  sim.stop();
+  for (let i = 0; i < 340; i++) sim.tick();
+  sim.alpha(0.4).alphaDecay(0.03).restart();
+  renderChrome();
+  fit();
+  requestAnimationFrame(animate);
+
+  // ---- chrome (stats + legend) ----
+  function renderChrome() {
+    const cnt = k => nodes.filter(n => n.kind === k).length;
+    const stat = (n, label, color) => `<div class="stat"><b${color ? ` style="color:${color}"` : ""}>${n}</b><span>${label}</span></div>`;
+    document.getElementById("stats").innerHTML =
+      stat(cnt("subdomain"), "Subdomains") +
+      stat(nodes.filter(n => n.kind === "ip" || n.kind === "subnet").length, "IPs") +
+      stat(cnt("service"), "Services") +
+      stat(cnt("endpoint"), "Endpoints") +
+      stat(cnt("cloud"), "Cloud") +
+      stat(cnt("vuln"), "Vulns", SEVCOLOR.critical);
+
+    const off = new Set();
+    document.getElementById("legend").innerHTML = CATS.map(c =>
+      `<div class="row" data-k="${c.key}"><span class="k" style="background:${c.color};box-shadow:0 0 9px ${hex(c.color,0.7)}"></span>` +
+      `<span class="lbl">${c.label}</span><span class="ct">${nodes.filter(n => c.kinds.includes(n.kind)).length}</span></div>`).join("");
+    document.querySelectorAll(".legend .row").forEach(row => {
+      row.onclick = () => {
+        const k = row.dataset.k;
+        off.has(k) ? off.delete(k) : off.add(k);
+        row.classList.toggle("off", off.has(k));
+        const vis = n => !off.has(gkey(n.kind));
+        nodeSel.classed("faded", d => !vis(d));
+        edgeSel.classed("faded", l => !(vis(l.source) && vis(l.target)));
+      };
+    });
+  }
+
+  addEventListener("resize", () => { W = innerWidth; H = innerHeight; sim.force("x").x(W / 2); sim.force("y").y(H / 2); sim.alpha(0.2).restart(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Attack Surface — Impulse Field</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: #04060c; color: #c7d2e5; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
+  .hdr { position: fixed; top: 0; left: 0; right: 0; padding: 14px 20px; z-index: 5; pointer-events: none; }
+  .hdr h1 { font-size: 15px; font-weight: 600; margin: 0; color: #eaf0ff; }
+  .hdr .tag { font-size: 11px; color: #7f8db0; margin-left: 12px; }
+  .legend { position: fixed; bottom: 16px; left: 20px; display: flex; gap: 14px; font-size: 11px; color: #8b99bd; z-index: 5; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 8px currentColor; }
+  canvas { display: block; position: fixed; inset: 0; }
+  .tip { position: fixed; z-index: 9; pointer-events: none; padding: 6px 9px; border-radius: 7px; background: #0b1120ee; border: 1px solid #ffffff22; color: #eaf0ff; font-size: 12px; box-shadow: 0 6px 24px #000a; opacity: 0; transition: opacity .12s; max-width: 260px; }
+  .tip b { display: block; font-size: 10px; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 2px; color: #93a4cc; }
+</style>
+</head>
+<body>
+  <div class="hdr"><h1>Attack Surface</h1><span class="tag">Impulse Field · electric signal propagation with bloom + afterglow</span></div>
+  <div class="legend">
+    <span style="color:#22d3ee"><i></i>Domain</span><span style="color:#6d8bff"><i></i>Host</span>
+    <span style="color:#fb3b6b"><i></i>Critical</span><span style="color:#fb923c"><i></i>High</span>
+    <span style="color:#f4c04e"><i></i>Medium</span><span style="color:#4cc9f0"><i></i>Low</span>
+  </div>
+  <div class="tip" id="tip"></div>
+  <canvas id="cv"></canvas>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="data.js"></script>
+  <script>
+    const { nodes, links } = window.buildGraph();
+    const nodeById = new Map(nodes.map(n => [n.id, n]));
+    links.forEach(l => { l.source = nodeById.get(l.source); l.target = nodeById.get(l.target); });
+    nodes.forEach((n, i) => (n.index = i));
+    const cv = document.getElementById("cv"), ctx = cv.getContext("2d"), tip = document.getElementById("tip");
+    let W, H, dpr;
+    const host = nodes.find(n => n.id === "host");
+    const domain = nodes.find(n => n.id === "domain");
+    const finds = nodes.filter(n => n.kind === "finding");
+    // Deterministic radial layout in screen space — always centered, no force-sim framing surprises.
+    function layout() {
+      const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.33;
+      host.x = cx; host.y = cy;
+      domain.x = cx - R * 1.18; domain.y = cy - R * 0.5;
+      finds.forEach((n, k) => { const a = (k / finds.length) * Math.PI * 2 - Math.PI / 2; n.x = cx + Math.cos(a) * R; n.y = cy + Math.sin(a) * R; });
+    }
+    function resize() { dpr = Math.min(devicePixelRatio || 1, 2); W = innerWidth; H = innerHeight; cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + "px"; cv.style.height = H + "px"; ctx.setTransform(dpr, 0, 0, dpr, 0, 0); layout(); }
+
+    // particles per link
+    links.forEach(l => { l.parts = d3.range(3).map(() => Math.random()); l.speed = 0.10 + Math.random() * 0.13; });
+
+    const sprites = {};
+    function sprite(c) { if (sprites[c]) return sprites[c]; const s = document.createElement("canvas"); s.width = s.height = 64; const g = s.getContext("2d"); const rg = g.createRadialGradient(32, 32, 0, 32, 32, 32); rg.addColorStop(0, "#fff"); rg.addColorStop(.25, c); rg.addColorStop(1, c + "00"); g.fillStyle = rg; g.fillRect(0, 0, 64, 64); sprites[c] = s; return s; }
+
+    resize(); // sets W/H + canvas + radial layout
+    addEventListener("resize", resize);
+
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    let hover = null;
+    cv.addEventListener("mousemove", e => {
+      let best = null, bd = 16; for (const n of nodes) { const d = Math.hypot(n.x - e.clientX, n.y - e.clientY); if (d < Math.max(12, n.r) && d < bd) { bd = d; best = n; } }
+      hover = best; cv.style.cursor = best ? "pointer" : "default";
+      if (best) { tip.style.opacity = 1; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; tip.innerHTML = "<b>" + (best.kind === "finding" ? best.sev : best.kind) + "</b>" + best.label; } else tip.style.opacity = 0;
+    });
+    cv.addEventListener("mouseleave", () => { hover = null; tip.style.opacity = 0; });
+
+    let last = 0;
+    function frame(ts) {
+      const sec = ts / 1000;
+      // afterglow fade
+      ctx.globalCompositeOperation = "source-over";
+      ctx.fillStyle = "rgba(4,6,12,0.28)"; ctx.fillRect(0, 0, W, H);
+
+      // links
+      ctx.lineWidth = 1; ctx.strokeStyle = "rgba(120,140,190,0.10)";
+      for (const l of links) { ctx.beginPath(); ctx.moveTo(l.source.x, l.source.y); ctx.lineTo(l.target.x, l.target.y); ctx.stroke(); }
+
+      ctx.globalCompositeOperation = "lighter";
+      // node glow
+      for (const n of nodes) { const halo = n.r * 2.6 * (0.9 + 0.1 * Math.sin(sec * 1.6 + n.index)); ctx.globalAlpha = n.kind === "finding" ? 0.6 : 0.85; ctx.drawImage(sprite(n.color), n.x - halo, n.y - halo, halo * 2, halo * 2); }
+      // impulse particles
+      for (const l of links) {
+        for (const ph of l.parts) {
+          const fr = (ph + sec * l.speed) % 1;
+          for (let k = 0; k < 7; k++) {
+            const f2 = fr - k * 0.035; if (f2 < 0) continue;
+            const x = l.source.x + (l.target.x - l.source.x) * f2, y = l.source.y + (l.target.y - l.source.y) * f2;
+            const rr = (3.2 - k * 0.38) * 1.7; ctx.globalAlpha = 0.14 * (8 - k);
+            ctx.drawImage(sprite(l.target.color), x - rr, y - rr, rr * 2, rr * 2);
+          }
+        }
+      }
+      ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+      // node cores
+      for (const n of nodes) { ctx.beginPath(); ctx.arc(n.x, n.y, Math.max(2, n.r * 0.42), 0, 7); ctx.fillStyle = "#fff"; ctx.fill(); ctx.lineWidth = n.kind === "finding" ? 1.5 : 2.5; ctx.strokeStyle = n.color; ctx.stroke(); }
+      // labels for domain/host + hovered finding
+      ctx.font = "600 12px ui-sans-serif, system-ui"; ctx.textAlign = "center";
+      for (const n of nodes) { if (n.kind === "finding" && n !== hover) continue; ctx.fillStyle = n.color; ctx.fillText(n.label, n.x, n.y + n.r * 2.4 + 12); }
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+{
+  "name": "@cyberstrike-io/brain-ui",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "SaaS-tier brain UI (Workflows / Agents / agent config). Source template synced into @cyberstrike-io/app only for CS_TIER=saas builds; excluded from the public GitHub mirror so the paid brain UI never ships to the community edition."
+}

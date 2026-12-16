@@ -1,6 +1,6 @@
-import type { UpdaterState } from "@cyberstrike-io/app/updater"
+import type { UpdaterState } from "../shared/updater"
 
-export type { UpdaterState } from "@cyberstrike-io/app/updater"
+export type { UpdaterState } from "../shared/updater"
 
 export type UpdaterReadyRecord = { version: string }
 

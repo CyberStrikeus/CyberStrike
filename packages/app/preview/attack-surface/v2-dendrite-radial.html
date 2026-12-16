@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Attack Surface — Dendrite Radial</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: radial-gradient(900px 900px at 50% 50%, #101a1e 0%, #0a1014 50%, #05080b 100%);
+    color: #bcd0d6; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden;
+  }
+  .hdr { position: fixed; top: 0; left: 0; right: 0; padding: 14px 20px; z-index: 5; pointer-events: none; }
+  .hdr h1 { font-size: 15px; font-weight: 600; margin: 0; color: #e6f3f5; }
+  .hdr .tag { font-size: 11px; color: #6f8a90; margin-left: 12px; }
+  .legend { position: fixed; bottom: 16px; left: 20px; display: flex; gap: 14px; font-size: 11px; color: #7c969c; z-index: 5; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 8px currentColor; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  text { pointer-events: none; font-weight: 600; }
+  .tip { position: fixed; z-index: 9; pointer-events: none; padding: 6px 9px; border-radius: 7px; background: #0a1216ee; border: 1px solid #ffffff22; color: #e6f3f5; font-size: 12px; box-shadow: 0 6px 24px #000a; opacity: 0; transition: opacity .12s; max-width: 260px; }
+  .tip b { display: block; font-size: 10px; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 2px; color: #8fb6bd; }
+</style>
+</head>
+<body>
+  <div class="hdr"><h1>Attack Surface</h1><span class="tag">Dendrite Radial · host soma, findings as boutons on myelinated dendrites</span></div>
+  <div class="legend">
+    <span style="color:#22d3ee"><i></i>Domain</span><span style="color:#6d8bff"><i></i>Host</span>
+    <span style="color:#fb3b6b"><i></i>Critical</span><span style="color:#fb923c"><i></i>High</span>
+    <span style="color:#f4c04e"><i></i>Medium</span><span style="color:#4cc9f0"><i></i>Low</span>
+  </div>
+  <div class="tip" id="tip"></div>
+  <svg id="svg"></svg>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="data.js"></script>
+  <script>
+    const S = window.SURFACE;
+    const svg = d3.select("#svg"), tip = document.getElementById("tip");
+    const rank = { critical: 0, high: 1, medium: 2, low: 3 };
+    const fs = S.findings.map((f, i) => ({ ...f, i })).sort((a, b) => rank[a.sev] - rank[b.sev]);
+
+    const defs = svg.append("defs");
+    const f = defs.append("filter").attr("id", "glow").attr("x", "-100%").attr("y", "-100%").attr("width", "300%").attr("height", "300%");
+    f.append("feGaussianBlur").attr("stdDeviation", 4).attr("result", "b");
+    const fm = f.append("feMerge"); fm.append("feMergeNode").attr("in", "b"); fm.append("feMergeNode").attr("in", "SourceGraphic");
+
+    const root = svg.append("g");
+    const dendG = root.append("g"), myelG = root.append("g"), pulseG = root.append("g"), nodeG = root.append("g"), labG = root.append("g");
+    let cx, cy, R, dom, items = [], paths = [];
+
+    function build() {
+      const W = innerWidth, H = innerHeight;
+      cx = W / 2; cy = H / 2 + 10; R = Math.min(W, H) * 0.36;
+      items = fs.map((f, k) => {
+        const a = (k / fs.length) * Math.PI * 2 - Math.PI / 2;
+        const wob = 0.9 + ((f.i * 37) % 10) / 50; // organic length variance
+        return { ...f, x: cx + Math.cos(a) * R * wob, y: cy + Math.sin(a) * R * wob, a };
+      });
+      dom = { x: cx, y: cy - R * 1.28, label: S.domain };
+
+      // dendrite paths soma -> bouton with organic curvature
+      const pathData = d => {
+        const mx = (cx + d.x) / 2, my = (cy + d.y) / 2;
+        const nx = -(d.y - cy), ny = (d.x - cx), len = Math.hypot(nx, ny) || 1;
+        const curve = (((d.i * 53) % 7) - 3) * 10;
+        return `M${cx},${cy} Q${mx + (nx / len) * curve},${my + (ny / len) * curve} ${d.x},${d.y}`;
+      };
+      const sheath = dendG.selectAll("path").data(items, d => d.i);
+      sheath.join("path").attr("d", pathData).attr("fill", "none").attr("stroke", "#375055").attr("stroke-opacity", .35)
+        .attr("stroke-width", 4.5).attr("stroke-linecap", "round");
+      myelG.selectAll("path").data(items, d => d.i).join("path").attr("d", pathData).attr("fill", "none")
+        .attr("stroke", "#9fe8f0").attr("stroke-opacity", .3).attr("stroke-width", 1.8).attr("stroke-dasharray", "1.5 7").attr("stroke-linecap", "round");
+      // axon to domain
+      dendG.selectAll("path.axon").data([dom]).join("path").attr("class", "axon")
+        .attr("d", d => `M${cx},${cy} L${d.x},${d.y}`).attr("fill", "none").attr("stroke", "#2a6b74").attr("stroke-opacity", .4).attr("stroke-width", 5).attr("stroke-linecap", "round");
+
+      paths = dendG.selectAll("path:not(.axon)").nodes();
+
+      // nodes
+      const all = [{ x: cx, y: cy, kind: "host", color: S.hostColor, r: 24, label: S.host },
+                   { ...dom, kind: "domain", color: S.domainColor, r: 16 },
+                   ...items.map(d => ({ ...d, kind: "finding", color: S.sevColor[d.sev], r: 8, label: d.t }))];
+      const halo = nodeG.selectAll("circle.halo").data(all, (d, i) => i);
+      halo.join("circle").attr("class", "halo").attr("cx", d => d.x).attr("cy", d => d.y).attr("r", d => d.r * 1.9)
+        .attr("fill", d => d.color).attr("opacity", .22).attr("filter", "url(#glow)");
+      const core = nodeG.selectAll("circle.core").data(all, (d, i) => i);
+      core.join("circle").attr("class", "core").attr("cx", d => d.x).attr("cy", d => d.y)
+        .attr("r", d => Math.max(3, d.r * 0.45)).attr("fill", "#fff").attr("stroke", d => d.color)
+        .attr("stroke-width", d => d.kind === "finding" ? 2 : 3).style("cursor", "pointer")
+        .on("mousemove", (e, d) => { tip.style.opacity = 1; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; tip.innerHTML = "<b>" + (d.kind === "finding" ? d.sev : d.kind) + "</b>" + d.label; })
+        .on("mouseleave", () => tip.style.opacity = 0);
+      labG.selectAll("text").data(all.filter(d => d.kind !== "finding"), (d, i) => i).join("text")
+        .attr("x", d => d.x).attr("y", d => d.y + d.r * 1.9 + 14).attr("text-anchor", "middle")
+        .attr("fill", d => d.color).attr("font-size", 12).text(d => d.label);
+    }
+    build();
+    addEventListener("resize", build);
+
+    // afferent impulses travelling bouton -> soma along each dendrite
+    const phases = items.map(() => Math.random());
+    const pcircles = pulseG.selectAll("circle").data(items.flatMap((d, k) => d3.range(4).map(j => ({ k, j })))).join("circle")
+      .attr("fill", "#eafcff").attr("r", d => 2.4 - d.j * 0.4);
+
+    d3.timer(t => {
+      const sec = t / 1000;
+      pcircles.each(function (d) {
+        const p = paths[d.k]; if (!p) return;
+        const L = p.getTotalLength();
+        let fr = 1 - ((phases[d.k] + sec * 0.16) % 1) + d.j * 0.05; // soma-ward
+        fr = ((fr % 1) + 1) % 1;
+        const pt = p.getPointAtLength(fr * L);
+        d3.select(this).attr("cx", pt.x).attr("cy", pt.y).attr("opacity", (0.85 - d.j * 0.18) * (0.4 + 0.6 * (1 - fr)));
+      });
+      nodeG.selectAll("circle.halo").attr("opacity", (d, i) => 0.18 + 0.12 * Math.sin(sec * 1.5 + i));
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,407 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono:
+    "Geist Mono", "SFMono-Regular", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, "Liberation Mono", "Courier New", monospace;
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: hsl(210 40% 98%);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.809 0.105 251.813);
+  --chart-2: oklch(0.623 0.214 259.815);
+  --chart-3: oklch(0.546 0.245 262.881);
+  --chart-4: oklch(0.488 0.243 264.376);
+  --chart-5: oklch(0.424 0.199 265.638);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-background: var(--background);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --priority-1: oklch(0.577 0.245 27.325);
+  --priority-2: oklch(0.69 0.199 50.32);
+  --priority-3: oklch(0.754 0.184 85.869);
+  --priority-4: oklch(0.556 0 0);
+  --success: oklch(0.545 0.166 156.743);
+  --warning: oklch(0.754 0.184 85.869);
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: hsl(210 40% 98%);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.809 0.105 251.813);
+  --chart-2: oklch(0.623 0.214 259.815);
+  --chart-3: oklch(0.546 0.245 262.881);
+  --chart-4: oklch(0.488 0.243 264.376);
+  --chart-5: oklch(0.424 0.199 265.638);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+  --priority-1: oklch(0.704 0.191 22.216);
+  --priority-2: oklch(0.753 0.171 49.873);
+  --priority-3: oklch(0.808 0.156 88.447);
+  --priority-4: oklch(0.708 0 0);
+  --success: oklch(0.724 0.144 163.278);
+  --warning: oklch(0.808 0.156 88.447);
+}
+
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --color-priority-1: var(--priority-1);
+  --color-priority-2: var(--priority-2);
+  --color-priority-3: var(--priority-3);
+  --color-priority-4: var(--priority-4);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
+
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans;
+  }
+
+  body:has([data-layout="fixed"]) {
+    overflow: hidden;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  .CollapsibleContent {
+    overflow: hidden;
+  }
+
+  .CollapsibleContent[data-state="open"] {
+    animation: slideDown 300ms ease-out;
+  }
+
+  .CollapsibleContent[data-state="closed"] {
+    animation: slideUp 300ms ease-out;
+  }
+
+  @keyframes slideDown {
+    from {
+      height: 0;
+    }
+
+    to {
+      height: var(--radix-collapsible-content-height);
+    }
+  }
+
+  @keyframes slideUp {
+    from {
+      height: var(--radix-collapsible-content-height);
+    }
+
+    to {
+      height: 0;
+    }
+  }
+
+  html {
+    @apply font-sans;
+  }
+  .maplibregl-popup-content {
+    @apply rounded-none! bg-transparent! p-0! shadow-none!;
+  }
+  .maplibregl-popup-tip {
+    @apply hidden!;
+  }
+}
+
+@utility faded-bottom {
+  @apply after:pointer-events-none after:absolute after:bottom-0 after:left-0 after:hidden after:h-32 after:w-full after:bg-[linear-gradient(180deg,_transparent_10%,_hsl(var(--background))_70%)] md:after:block;
+}
+
+@utility no-scrollbar {
+  &::-webkit-scrollbar {
+    display: none;
+  }
+
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@layer base {
+  [data-slot="chart"] {
+    touch-action: auto;
+  }
+
+  /* Todo display prefs — scoped via [data-todo-prefs] wrapper in
+     (todo)/todo/layout.tsx so they don't leak to admin routes. */
+  [data-todo-prefs][data-font-size="small"] {
+    font-size: 0.875rem;
+  }
+  [data-todo-prefs][data-font-size="medium"] {
+    font-size: 1rem;
+  }
+  [data-todo-prefs][data-font-size="large"] {
+    font-size: 1.125rem;
+  }
+
+  [data-todo-prefs][data-density="compact"] {
+    --spacing: 0.2rem;
+  }
+  [data-todo-prefs][data-density="comfortable"] {
+    --spacing: 0.25rem;
+  }
+  [data-todo-prefs][data-density="spacious"] {
+    --spacing: 0.3rem;
+  }
+
+  [data-todo-prefs][data-font-text="geist-sans"] {
+    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-text="inter"] {
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-text="roboto"] {
+    font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-text="source-sans"] {
+    font-family: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-text="lora"] {
+    font-family: var(--font-lora), ui-serif, Georgia, serif;
+  }
+  [data-todo-prefs][data-font-text="merriweather"] {
+    font-family: var(--font-merriweather), ui-serif, Georgia, serif;
+  }
+  [data-todo-prefs][data-font-text="geist-mono"] {
+    font-family: var(--font-geist-mono), ui-monospace, monospace;
+  }
+  [data-todo-prefs][data-font-text="roboto-mono"] {
+    font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  }
+  [data-todo-prefs][data-font-text="space-mono"] {
+    font-family: var(--font-space-mono), ui-monospace, monospace;
+  }
+
+  [data-todo-prefs][data-font-display="geist-sans"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-display="inter"] :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-display="roboto"] :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-roboto), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-display="source-sans"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-source-sans), ui-sans-serif, system-ui, sans-serif;
+  }
+  [data-todo-prefs][data-font-display="playfair"] :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-playfair), ui-serif, Georgia, serif;
+  }
+  [data-todo-prefs][data-font-display="lora"] :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-lora), ui-serif, Georgia, serif;
+  }
+  [data-todo-prefs][data-font-display="merriweather"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-merriweather), ui-serif, Georgia, serif;
+  }
+  [data-todo-prefs][data-font-display="geist-mono"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-geist-mono), ui-monospace, monospace;
+  }
+  [data-todo-prefs][data-font-display="roboto-mono"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-roboto-mono), ui-monospace, monospace;
+  }
+  [data-todo-prefs][data-font-display="space-mono"]
+    :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-space-mono), ui-monospace, monospace;
+  }
+
+  /* Toggle Theme View Transitions */
+  @keyframes theme-mask {
+    0% {
+      clip-path: polygon(
+        var(--x, 50%) var(--y, 50%),
+        var(--x, 50%) var(--y, 50%),
+        var(--x, 50%) var(--y, 50%),
+        var(--x, 50%) var(--y, 50%)
+      );
+    }
+
+    100% {
+      clip-path: polygon(0% 0%, 100% 0%, 100% 100%, 0% 100%);
+    }
+  }
+
+  html.theme-transition::view-transition-old(root),
+  html.theme-transition::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+  }
+
+  html.theme-transition::view-transition-old(root) {
+    z-index: 1;
+  }
+
+  html.theme-transition::view-transition-new(root) {
+    z-index: 2;
+    animation: theme-mask 0.3s ease-out forwards;
+  }
+
+  @keyframes cornerGlitch {
+    0% {
+      opacity: 1;
+    }
+
+    15% {
+      opacity: 0;
+    }
+
+    30% {
+      opacity: 1;
+    }
+
+    45% {
+      opacity: 0;
+    }
+
+    60% {
+      opacity: 1;
+    }
+
+    100% {
+      opacity: 1;
+    }
+  }
+}
+
+/* Electron desktop: with a hidden native title bar the renderer provides the
+   window-drag handle. Mark the top bar `app-drag`; interactive controls inside
+   it opt back out with `app-no-drag` so they stay clickable. Both properties are
+   inert in a normal browser, so the same build serves web and desktop. */
+.app-drag {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+/* macOS frameless window: the native traffic lights sit at the top-left (over the
+   sidebar header / project switcher). Reserve a top strip so they never overlap
+   the switcher. Scoped to the desktop macOS host via data-os; in fullscreen macOS
+   hides the traffic lights, so the inset is dropped. */
+:root[data-desktop][data-os="mac"] [data-slot="sidebar-header"] {
+  padding-top: 2rem;
+}
+
+:root[data-desktop][data-os="mac"].is-fullscreen [data-slot="sidebar-header"] {
+  padding-top: 0.5rem;
+}

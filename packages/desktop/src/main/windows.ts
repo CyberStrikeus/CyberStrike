@@ -21,6 +21,13 @@ const root = dirname(fileURLToPath(import.meta.url))
 const rendererRoot = join(root, "../renderer")
 const rendererProtocol = "oc"
 const rendererHost = "renderer"
+
+// Phase 1 (issue #46): origin of the embedded CyberStrike server whose web UI the window
+// renders in place of the legacy Solid bundle. Set once at startup from the spawned server URL.
+let serverOrigin: string | undefined
+export function setServerOrigin(url: string) {
+  serverOrigin = URL.canParse(url) ? new URL(url).origin : undefined
+}
 const clipboardWritePermission = "clipboard-sanitized-write"
 const notificationPermission = "notifications"
 const rendererPermissions = new Set([clipboardWritePermission, notificationPermission])
@@ -332,6 +339,14 @@ export function registerRendererProtocol() {
 }
 
 function loadWindow(win: BrowserWindow, html: string) {
+  // Phase 1 (issue #46): render the new web UI served by the embedded CyberStrike server
+  // (loopback, auth-skipped) instead of the legacy Solid renderer bundle. Preferred over the
+  // dev vite server and the oc:// protocol so dev and packaged builds show the same UI.
+  if (serverOrigin) {
+    void win.loadURL(new URL("/", serverOrigin).toString())
+    return
+  }
+
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (devUrl) {
     const url = new URL(html, devUrl)
@@ -509,6 +524,7 @@ function isRendererUrl(value?: string, html = false) {
   if (!value || !URL.canParse(value)) return false
   const url = new URL(value)
   if (html && !url.pathname.endsWith(".html")) return false
+  if (serverOrigin && url.origin === serverOrigin) return true
   if (url.protocol === `${rendererProtocol}:` && url.host === rendererHost) return true
   const devUrl = process.env.ELECTRON_RENDERER_URL
   if (!devUrl || !URL.canParse(devUrl)) return false

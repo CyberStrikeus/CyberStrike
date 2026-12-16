@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Attack Surface — Myelin Fibers</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: radial-gradient(1100px 760px at 50% 44%, #141118 0%, #0c0a10 55%, #070509 100%); color: #cfc7bd; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
+  .hdr { position: fixed; top: 0; left: 0; right: 0; padding: 14px 20px; z-index: 5; pointer-events: none; }
+  .hdr h1 { font-size: 15px; font-weight: 600; margin: 0; color: #f2ede3; }
+  .hdr .tag { font-size: 11px; color: #9a8f7f; margin-left: 12px; }
+  .legend { position: fixed; bottom: 16px; left: 20px; display: flex; gap: 14px; font-size: 11px; color: #9a8f7f; z-index: 5; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; box-shadow: 0 0 8px currentColor; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  text { pointer-events: none; font-weight: 600; }
+  .tip { position: fixed; z-index: 9; pointer-events: none; padding: 6px 9px; border-radius: 7px; background: #140f17ee; border: 1px solid #ffffff22; color: #f2ede3; font-size: 12px; box-shadow: 0 6px 24px #000a; opacity: 0; transition: opacity .12s; max-width: 260px; }
+  .tip b { display: block; font-size: 10px; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 2px; color: #b8a98f; }
+</style>
+</head>
+<body>
+  <div class="hdr"><h1>Attack Surface</h1><span class="tag">Myelin Fibers · saltatory conduction, impulses hopping node-to-node of Ranvier</span></div>
+  <div class="legend">
+    <span style="color:#22d3ee"><i></i>Domain</span><span style="color:#6d8bff"><i></i>Host</span>
+    <span style="color:#fb3b6b"><i></i>Critical</span><span style="color:#fb923c"><i></i>High</span>
+    <span style="color:#f4c04e"><i></i>Medium</span><span style="color:#4cc9f0"><i></i>Low</span>
+  </div>
+  <div class="tip" id="tip"></div>
+  <svg id="svg"></svg>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+  <script src="data.js"></script>
+  <script>
+    const { nodes, links } = window.buildGraph();
+    const svg = d3.select("#svg"), tip = document.getElementById("tip");
+    const W = () => innerWidth, H = () => innerHeight;
+
+    const defs = svg.append("defs");
+    const f = defs.append("filter").attr("id", "glow").attr("x", "-100%").attr("y", "-100%").attr("width", "300%").attr("height", "300%");
+    f.append("feGaussianBlur").attr("stdDeviation", 4).attr("result", "b");
+    const fm = f.append("feMerge"); fm.append("feMergeNode").attr("in", "b"); fm.append("feMergeNode").attr("in", "SourceGraphic");
+
+    const root = svg.append("g");
+    const fiberG = root.append("g"), sheathG = root.append("g"), ranvierG = root.append("g"), hopG = root.append("g"), nodeG = root.append("g"), labG = root.append("g");
+
+    // base fiber (dark core) + myelin sheath (ivory, dashed = internodes with Ranvier gaps)
+    const core = fiberG.selectAll("line").data(links).join("line").attr("stroke", "#2a2320").attr("stroke-width", 9).attr("stroke-linecap", "round");
+    const sheath = sheathG.selectAll("line").data(links).join("line").attr("stroke", "#d9cfb6").attr("stroke-opacity", .5).attr("stroke-width", 8).attr("stroke-dasharray", "16 6").attr("stroke-linecap", "butt");
+
+    const SEG = 22; // internode length → Ranvier spacing
+    const hops = hopG.selectAll("circle").data(links).join("circle").attr("r", 4).attr("fill", "#fff6d8").attr("filter", "url(#glow)");
+
+    const nodeC = nodeG.selectAll("g").data(nodes).join("g");
+    nodeC.append("circle").attr("r", d => d.r * 1.8).attr("fill", d => d.color).attr("opacity", .2).attr("filter", "url(#glow)");
+    nodeC.append("circle").attr("r", d => Math.max(3, d.r * 0.5)).attr("fill", "#fff").attr("stroke", d => d.color).attr("stroke-width", d => d.kind === "finding" ? 2 : 3)
+      .style("cursor", "pointer")
+      .on("mousemove", (e, d) => { tip.style.opacity = 1; tip.style.left = (e.clientX + 14) + "px"; tip.style.top = (e.clientY + 12) + "px"; tip.innerHTML = "<b>" + (d.kind === "finding" ? d.sev : d.kind) + "</b>" + d.label; })
+      .on("mouseleave", () => tip.style.opacity = 0);
+    const labels = labG.selectAll("text").data(nodes.filter(n => n.kind !== "finding")).join("text")
+      .attr("text-anchor", "middle").attr("fill", d => d.color).attr("font-size", 12).text(d => d.label);
+
+    const sim = d3.forceSimulation(nodes)
+      .force("link", d3.forceLink(links).id(d => d.id).distance(d => d.target.kind === "finding" ? 100 : 158).strength(.7))
+      .force("charge", d3.forceManyBody().strength(-360))
+      .force("collide", d3.forceCollide().radius(d => d.r * 1.7))
+      .force("x", d3.forceX(() => W() / 2).strength(.05))
+      .force("y", d3.forceY(() => H() / 2).strength(.05))
+      .on("tick", layout);
+
+    function layout() {
+      core.attr("x1", d => d.source.x).attr("y1", d => d.source.y).attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+      sheath.attr("x1", d => d.source.x).attr("y1", d => d.source.y).attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+      nodeC.attr("transform", d => `translate(${d.x},${d.y})`);
+      labels.attr("x", d => d.x).attr("y", d => d.y + d.r * 1.8 + 14);
+    }
+    links.forEach(l => l.phase = Math.random());
+
+    d3.timer(t => {
+      const sec = t / 1000;
+      hops.each(function (d) {
+        const dx = d.target.x - d.source.x, dy = d.target.y - d.source.y, L = Math.hypot(dx, dy) || 1;
+        const gaps = Math.max(2, Math.round(L / SEG));
+        const step = Math.floor((d.phase + sec * 1.6) * gaps) % gaps; // discrete saltatory hop
+        const fr = (step + 0.5) / gaps;
+        d3.select(this).attr("cx", d.source.x + dx * fr).attr("cy", d.source.y + dy * fr)
+          .attr("r", 3.4 + 1.8 * Math.abs(Math.sin((d.phase + sec * 1.6) * gaps * Math.PI)));
+      });
+    });
+    addEventListener("resize", () => sim.alpha(.3).restart());
+  </script>
+</body>
+</html>

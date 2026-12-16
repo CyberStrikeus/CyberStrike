@@ -46,6 +46,7 @@ import {
   setAppQuitting,
   setBackgroundColor,
   setDockIcon,
+  setServerOrigin,
   restoreMainWindows,
 } from "./windows"
 import { createWslServersController } from "./wsl/servers"
@@ -369,6 +370,10 @@ const main = Effect.gen(function* () {
     const hostname = "127.0.0.1"
     const url = `http://${hostname}:${port}`
     const password = randomUUID()
+
+    // Phase 1 (issue #46): windows render the embedded server's web UI (the new Next app),
+    // so the renderer must know the server origin before any window is created.
+    setServerOrigin(url)
 
     logger.log("spawning sidecar", { url })
     const { listener, health } = yield* Effect.promise(() =>

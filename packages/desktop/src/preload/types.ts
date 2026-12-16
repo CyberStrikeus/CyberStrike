@@ -1,7 +1,7 @@
-import type { DesktopMenuAction } from "@cyberstrike-io/app/desktop-menu"
-import type { WslServersPlatform } from "@cyberstrike-io/app/wsl/types"
-import type { UpdaterState } from "@cyberstrike-io/app/updater"
-import type { DesktopNativeBundle } from "@cyberstrike-io/app/i18n/desktop-native"
+import type { DesktopMenuAction } from "../shared/desktop-menu"
+import type { WslServersPlatform } from "../shared/wsl/types"
+import type { UpdaterState } from "../shared/updater"
+import type { DesktopNativeBundle } from "../shared/i18n/desktop-native"
 export type {
   WslDistroProbe,
   WslInstalledDistro,
@@ -14,7 +14,7 @@ export type {
   WslServerRuntime,
   WslServersEvent,
   WslServersState,
-} from "@cyberstrike-io/app/wsl/types"
+} from "../shared/wsl/types"
 
 export type ServerReadyData = {
   url: string
