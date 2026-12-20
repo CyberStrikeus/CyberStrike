@@ -34,6 +34,14 @@ Test for authentication bypass, session management flaws, JWT vulnerabilities, p
 - **authn_test** - Native JWT attack engine: analyse → forge (alg:none, RS256→HS256, weak-secret crack, role/ID escalation) → probe acceptance in ONE call. Always prefer this over any script-based approach.
 - **web_update_credential** - Manually update a credential's auth headers.
 
+### Session invalidation on re-auth (CWE-613)
+
+`web_get_session_context` marks each credential `active` or `expired`. An `expired` credential is a
+session that was SUPERSEDED when the role re-authenticated — its old auth is kept on purpose. Replay an
+expired credential's auth against an endpoint it previously reached (http_replay with that credential):
+if it STILL returns an authenticated response, the app did not invalidate the old session on re-login →
+report CWE-613 (the backend runner may have already flagged this; confirm and keep one finding).
+
 ## Sending Test Requests
 
 ### JWT-protected endpoints — use authn_test FIRST
