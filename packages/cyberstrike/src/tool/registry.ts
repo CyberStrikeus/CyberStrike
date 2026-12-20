@@ -58,6 +58,7 @@ import { WebUpdateCredentialTool } from "./web-update-credential"
 import { CsrfExtractTool } from "./csrf-extract"
 import { HackbrowserTool } from "./hackbrowser"
 import { WebReauthTool } from "./web-reauth"
+import { WebSessionStatusTool } from "./web-session-status"
 import { AddIntelTool } from "./intel"
 import { CloudRecordAssetTool } from "./cloud-record-asset"
 import { CloudRecordEdgeTool } from "./cloud-record-edge"
@@ -233,6 +234,7 @@ export namespace ToolRegistry {
       // the Vortex ingest pipeline. Upstream of the rest of the web pipeline.
       HackbrowserTool,
       WebReauthTool,
+      WebSessionStatusTool,
       // Methodology Engine Tools — intelligence, coverage, chain detection
       AddIntelTool,
       CloudRecordAssetTool,

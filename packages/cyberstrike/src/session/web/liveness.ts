@@ -90,6 +90,23 @@ export namespace Liveness {
     }
   }
 
+  // A specialist's EXPLICIT report about the session it is testing under — a faster, stronger path than
+  // the passive 401 counter. `working=false` (the subagent observed it was logged out / its authed
+  // requests fail) runs the confirmation probe immediately, no threshold wait. `working=true` (it
+  // completed real authed work) marks the credential live and clears suspicion. The probe still has the
+  // final say on a false report: a "working=false" that the probe can't confirm stays non-stale.
+  export function report(sessionID: string, credentialID: string, working: boolean): void {
+    const e = entry(sessionID, credentialID)
+    if (working) {
+      e.suspicion = 0
+      set(sessionID, credentialID, e, "live")
+      return
+    }
+    void confirm(sessionID, credentialID).catch((err) =>
+      log.warn("liveness report confirm failed", { sessionID, credentialID, err: String(err) }),
+    )
+  }
+
   // Replay the credential's liveness probe with its CURRENT auth and classify the result.
   // Fail-open: no probe available, a send error, or an ambiguous status (other 4xx / 5xx) leaves the
   // state as-is / "unknown" and never gates — only a clear auth signal (401/403) or a redirect flips to
