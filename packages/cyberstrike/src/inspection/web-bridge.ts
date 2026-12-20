@@ -54,6 +54,10 @@ export function ensureWebInspection(sessionID: string): Inst {
     // clears a stale mark on re-auth, so the dispatcher's liveness gate releases when the session is
     // refreshed. Idempotent (Instance-scoped).
     Liveness.start()
+    // Active heartbeat (#76 phase 3): proactively re-probe this session's authed credentials on an
+    // interval, so an expiry during a quiet period is caught too (not only via a passive 401).
+    Liveness.startHeartbeat()
+    Liveness.registerHeartbeat(sessionID)
     // Specialist-in-flight source: while the dispatcher is draining the queue it is running spawned
     // WSTG child-sessions, so the lifecycle must not settle to "complete" yet. Registered here (not the
     // ingest bootstrap) so it is always present whenever inspection is actually started (#19).

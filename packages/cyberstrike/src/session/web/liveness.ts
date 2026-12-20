@@ -8,6 +8,7 @@ import { Mutate } from "../../replay/mutate"
 import { governedSend } from "../../replay/govern"
 import { WebCredential } from "./web-credential"
 import { livenessProbeFor } from "./vortex-bridge"
+import { ReauthMode } from "./reauth"
 
 const log = Log.create({ service: "web-liveness" })
 
@@ -32,6 +33,10 @@ export namespace Liveness {
   // Don't re-probe a credential more often than this — bounds probe traffic under an authz-403 storm.
   const COOLDOWN_MS = Math.max(0, Number(process.env.CYBERSTRIKE_LIVENESS_COOLDOWN_MS) || 15_000)
   const PROBE_TIMEOUT_MS = Math.max(1_000, Number(process.env.CYBERSTRIKE_LIVENESS_PROBE_TIMEOUT_MS) || 15_000)
+  // Active heartbeat: proactively re-check each authed credential every interval, so an expiry during a
+  // QUIET period (no subagent traffic — e.g. idle between phases) is caught too, not only via a passive
+  // 401. Conservative by default (60s) and opt-out with 0. Tunable via env.
+  const HEARTBEAT_INTERVAL_MS = Math.max(0, Number(process.env.CYBERSTRIKE_LIVENESS_HEARTBEAT_MS ?? 60_000))
 
   interface Entry {
     state: State
@@ -173,8 +178,52 @@ export namespace Liveness {
     return out
   }
 
+  // ── Active heartbeat ──────────────────────────────────────────────────────
+
+  // Sessions whose web run is active — the heartbeat driver probes these.
+  const beating = new Set<string>()
+
+  export function registerHeartbeat(sessionID: string): void {
+    beating.add(sessionID)
+  }
+
+  export function unregisterHeartbeat(sessionID: string): void {
+    beating.delete(sessionID)
+  }
+
+  // Probe each authed credential of a session that is DUE (not checked within the heartbeat interval).
+  // Skipped entirely while the session is re-authenticating (the credential is mid-refresh). Confirm's
+  // own fail-open rules apply, so a transient probe error never flips a credential to stale.
+  export async function heartbeat(sessionID: string): Promise<void> {
+    if (ReauthMode.isActive(sessionID)) return
+    for (const c of WebCredential.get(sessionID)) {
+      if (c.label.trim().toLowerCase() === "anonymous") continue
+      if (!WebCredential.anyAuth(c.authByHost)) continue
+      const e = entry(sessionID, c.id)
+      if (e.checking) continue
+      if (HEARTBEAT_INTERVAL_MS > 0 && Date.now() - e.lastCheck < HEARTBEAT_INTERVAL_MS) continue
+      await confirm(sessionID, c.id)
+    }
+  }
+
+  // One process-wide interval drives the heartbeat for every registered session. Unref'd so it never
+  // keeps the process alive; idempotent per Instance. A no-op when the interval is disabled (0).
+  const driver = Instance.state(() => {
+    if (HEARTBEAT_INTERVAL_MS <= 0) return {}
+    const timer = setInterval(() => {
+      for (const s of beating) void heartbeat(s).catch(() => {})
+    }, HEARTBEAT_INTERVAL_MS)
+    if (timer && typeof (timer as { unref?: () => void }).unref === "function") (timer as { unref: () => void }).unref()
+    return {}
+  })
+
+  export function startHeartbeat(): void {
+    driver()
+  }
+
   // Drop a session's liveness state (called when its Vortex store / session is torn down).
   export function drop(sessionID: string): void {
+    unregisterHeartbeat(sessionID)
     const prefix = `${sessionID}:`
     for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k)
   }
