@@ -4,6 +4,7 @@ import { withTimeout } from "@/util/timeout"
 import { Session } from "@/session"
 import { SessionPrompt } from "@/session/prompt"
 import { Instance } from "@/project/instance"
+import { Liveness } from "@/session/web/liveness"
 import type { InspectionRouter } from "@cyberstrike-io/plugin"
 import { InspectionQueue } from "./queue"
 import { InspectionTranscript } from "./transcript"
@@ -97,10 +98,16 @@ export class InspectionDispatcher {
       this.dirty = false
       // Re-open any lease left dangling by a crashed/restarted drain before reading pending (issue #38).
       this.queue.reclaimStale(DISPATCH_LEASE_MS)
+      // Liveness gate (#76 phase 1): if any authenticated credential of this session is confirmed stale,
+      // HOLD new dispatch — specialists must never test against a dead session (garbage results). Held
+      // items stay pending (not examined), so the lifecycle won't report "complete"; the loop falls
+      // through to the wait below (not a spin, not a return) until a human re-auth clears the gate. The
+      // backstop poll re-evaluates, so dispatch resumes on its own once the credential is refreshed.
+      const paused = Liveness.anyStale(this.queue.sessionID)
       // Top up to CONCURRENCY in flight. markDispatched removes a claimed item from pending(), so this
       // never re-claims one already running; no-agent items are drained immediately so they don't park
       // the queue. Claims are bounded to CONCURRENCY, so a huge backlog never balloons the lease set.
-      while (inflight.size < CONCURRENCY) {
+      while (!paused && inflight.size < CONCURRENCY) {
         const item = this.queue.pending()[0]
         if (!item) break
         const target = { key: item.target_key, label: item.target_label ?? item.target_key, meta: item.target_meta ?? {} }
@@ -122,8 +129,12 @@ export class InspectionDispatcher {
       }
       if (inflight.size === 0) {
         // Nothing running; a flag may have landed during top-up (dirty) or between the read and here.
-        if (this.dirty || this.queue.pending().length > 0) continue
-        return // clean drain → onDrain/auto-triage fires
+        if (this.dirty) continue
+        if (this.queue.pending().length === 0) return // clean drain → onDrain/auto-triage fires
+        // Pending items remain. If NOT paused, re-read immediately to claim them. If paused, DON'T spin
+        // and DON'T return (the run isn't complete — it's held on a stale credential): fall through to
+        // the wait below and re-evaluate the gate on the next tick.
+        if (!paused) continue
       }
       // A flag arrived during top-up and there is still a free slot → re-read NOW, don't wait.
       if (this.dirty && inflight.size < CONCURRENCY) continue

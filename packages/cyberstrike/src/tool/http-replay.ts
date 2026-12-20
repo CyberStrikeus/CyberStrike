@@ -23,6 +23,7 @@ import { Mutate } from "../replay/mutate"
 import { Batch } from "../replay/batch"
 import { vortexRegisterCanary, vortexScanProbeResponse } from "../session/web/vortex-bridge"
 import { governedSend, governorsFor } from "../replay/govern"
+import { Liveness } from "../session/web/liveness"
 import { Verification } from "../inspection/verification"
 
 // Encode codecs mirrored as a zod enum for the tool schema (kept in sync with
@@ -594,6 +595,16 @@ export const HttpReplayTool = Tool.define("http_replay", {
     // A constructed target that got a response is persisted so it too yields a stored, verifiable id (#105).
     const rid = params.request_id ?? persistConstructed(sessionID, msg, origin, result)
     writeBack(msg, result, true, rid)
+
+    // Passive liveness suspicion (#76 phase 1): a SINGLE authed replay coming back auth-denied hints the
+    // session may have expired. It is NOT proof — authz testing expects 401/403 — so this only nudges the
+    // per-credential suspicion counter; the liveness probe confirms (and a live probe means the 401 was a
+    // legitimate authz result) before the dispatcher gates anything. Compare mode is intentional
+    // cross-identity testing, so it is deliberately NOT hooked.
+    if (params.credential && !params.unauthenticated) {
+      const st = result.response?.status
+      if (st === 401 || st === 403) Liveness.noteAuthFailure(sessionID, params.credential)
+    }
 
     const output: Record<string, unknown> = {
       target: { method: msg.method, origin, request_target: msg.target },

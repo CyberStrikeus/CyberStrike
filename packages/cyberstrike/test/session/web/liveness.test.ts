@@ -1,0 +1,139 @@
+import { describe, expect, test, afterAll } from "bun:test"
+import { Liveness } from "../../../src/session/web/liveness"
+import { WebCredential } from "../../../src/session/web/web-credential"
+import { ingestBrowserTransaction, livenessProbeFor, dropSession } from "../../../src/session/web/vortex-bridge"
+import { Session } from "../../../src/session"
+import { Instance } from "../../../src/project/instance"
+import { tmpdir } from "../../fixture/fixture"
+
+// A real local server: /me is authed (200 only with the cookie AND while `alive`), else 401. This
+// drives the probe-replay path end-to-end (governedSend → real socket), no mocks.
+const srv = { alive: true }
+const server = Bun.serve({
+  port: 0,
+  fetch(req) {
+    const url = new URL(req.url)
+    if (url.pathname === "/me") {
+      if (!srv.alive) return new Response("expired", { status: 401 })
+      const cookie = req.headers.get("cookie") ?? ""
+      if (!cookie.includes("sid=")) return new Response("no auth", { status: 401 })
+      return new Response(JSON.stringify({ user: "admin" }), { status: 200, headers: { "content-type": "application/json" } })
+    }
+    return new Response("ok", { status: 200 })
+  },
+})
+const base = `http://127.0.0.1:${server.port}`
+const host = `127.0.0.1:${server.port}`
+
+afterAll(() => server.stop(true))
+
+async function withSession(fn: (sid: string) => Promise<void>) {
+  await using dir = await tmpdir({ git: true })
+  await Instance.provide({
+    directory: dir.path,
+    fn: async () => {
+      Liveness.reset()
+      Liveness.start()
+      srv.alive = true
+      const sid = (await Session.create({})).id
+      try {
+        await fn(sid)
+      } finally {
+        dropSession(sid)
+      }
+    },
+  })
+}
+
+function authedProbe(sid: string): string {
+  const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+  ingestBrowserTransaction({
+    sessionID: sid,
+    requestID: "t-me",
+    method: "GET",
+    url: `${base}/me`,
+    host,
+    identity: cred.id,
+    response: { status: 200, headers: { "content-type": "application/json" } },
+  })
+  return cred.id
+}
+
+describe("Liveness — probe selection", () => {
+  test("picks an identity-reflecting authed 200 GET over a query/param endpoint", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-data", method: "GET", url: `${base}/api/data?id=5`, host, identity: cred.id, response: { status: 200 } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-me", method: "GET", url: `${base}/me`, host, identity: cred.id, response: { status: 200 } })
+      const probe = livenessProbeFor(sid, cred.id)
+      expect(probe?.url).toBe(`${base}/me`)
+    })
+  })
+
+  test("returns undefined when there is no authed 200 GET for the identity (fail-open input)", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      // only a 401 and a POST exist → no suitable probe
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-401", method: "GET", url: `${base}/me`, host, identity: cred.id, response: { status: 401 } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-post", method: "POST", url: `${base}/do`, host, identity: cred.id, response: { status: 200 } })
+      expect(livenessProbeFor(sid, cred.id)).toBeUndefined()
+    })
+  })
+})
+
+describe("Liveness — confirm via real probe replay", () => {
+  test("alive session → live, not stale", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = true
+      expect(await Liveness.confirm(sid, id)).toBe("live")
+      expect(Liveness.anyStale(sid)).toBe(false)
+    })
+  })
+
+  test("expired session (probe 401) → stale, anyStale true for the authed credential", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = false
+      expect(await Liveness.confirm(sid, id)).toBe("stale")
+      expect(Liveness.isStale(sid, id)).toBe(true)
+      expect(Liveness.anyStale(sid)).toBe(true)
+    })
+  })
+
+  test("no probe available → unknown (fail-open: never gates)", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      expect(await Liveness.confirm(sid, cred.id)).toBe("unknown")
+      expect(Liveness.anyStale(sid)).toBe(false)
+    })
+  })
+})
+
+describe("Liveness — gate release on re-auth", () => {
+  test("a credential update (human re-auth) clears the stale mark", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = false
+      await Liveness.confirm(sid, id)
+      expect(Liveness.anyStale(sid)).toBe(true)
+      // Human re-authenticates → credential auth refreshed → WebCredential.Event.Updated fires.
+      WebCredential.update({ id, sessionID: sid, headers: { "*": { Cookie: "sid=fresh" } } })
+      await new Promise((r) => setTimeout(r, 20)) // let the Database.effect-published event drain
+      expect(Liveness.anyStale(sid)).toBe(false)
+      expect(Liveness.stateOf(sid, id)).toBe("unknown")
+    })
+  })
+})
+
+describe("Liveness — suspicion threshold", () => {
+  test("anonymous credential is never gated even if marked", async () => {
+    await withSession(async (sid) => {
+      const anon = WebCredential.add({ sessionID: sid, label: "anonymous" })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-me", method: "GET", url: `${base}/me`, host, identity: anon.id, response: { status: 200 } })
+      srv.alive = false
+      await Liveness.confirm(sid, anon.id) // would be stale, but anon has no replayable auth anyway
+      expect(Liveness.anyStale(sid)).toBe(false)
+    })
+  })
+})

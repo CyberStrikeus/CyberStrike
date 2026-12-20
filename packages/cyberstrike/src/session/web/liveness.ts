@@ -1,0 +1,198 @@
+import z from "zod"
+import { Bus } from "@/bus"
+import { BusEvent } from "@/bus/bus-event"
+import { Instance } from "@/project/instance"
+import { Log } from "@/util/log"
+import { HttpMessage } from "../../replay/message"
+import { Mutate } from "../../replay/mutate"
+import { governedSend } from "../../replay/govern"
+import { WebCredential } from "./web-credential"
+import { livenessProbeFor } from "./vortex-bridge"
+
+const log = Log.create({ service: "web-liveness" })
+
+// Session-freshness tracking for web credentials (issue #76, phase 1).
+//
+// During a web agentic run the authenticated session can expire / log out mid-pipeline. The
+// dispatcher keeps feeding WSTG specialists, so they test against a DEAD session and produce garbage.
+// A subagent seeing 401/403 does NOT imply expiry — authz/IDOR testing sends unauthorized requests
+// and EXPECTS 401/403. The reliable discriminator is credential-wide: an endpoint that was 200 under
+// this identity now 401s / redirects to login. That is what the liveness PROBE confirms (NOT the
+// Vortex injection canary — a different concept). This module: counts auth-failure suspicion, confirms
+// via a probe replay, and exposes a staleness gate the dispatcher consults before dispatching.
+//
+// Phase 1 is detection + gate only (no auto re-auth). A confirmed-stale credential HOLDS dispatch
+// until a human re-authenticates; that refresh fires WebCredential.Event.Updated, which clears the
+// stale mark here and releases the gate.
+export namespace Liveness {
+  export type State = "live" | "stale" | "unknown"
+
+  // After this many auth-failures for a credential, run the (debounced) confirmation probe.
+  const THRESHOLD = Math.max(1, Number(process.env.CYBERSTRIKE_LIVENESS_SUSPICION_THRESHOLD) || 3)
+  // Don't re-probe a credential more often than this — bounds probe traffic under an authz-403 storm.
+  const COOLDOWN_MS = Math.max(0, Number(process.env.CYBERSTRIKE_LIVENESS_COOLDOWN_MS) || 15_000)
+  const PROBE_TIMEOUT_MS = Math.max(1_000, Number(process.env.CYBERSTRIKE_LIVENESS_PROBE_TIMEOUT_MS) || 15_000)
+
+  interface Entry {
+    state: State
+    suspicion: number
+    lastCheck: number
+    checking: boolean
+  }
+
+  const entries = new Map<string, Entry>()
+  const keyOf = (sessionID: string, credentialID: string) => `${sessionID}:${credentialID}`
+
+  function entry(sessionID: string, credentialID: string): Entry {
+    const k = keyOf(sessionID, credentialID)
+    let e = entries.get(k)
+    if (!e) {
+      e = { state: "unknown", suspicion: 0, lastCheck: 0, checking: false }
+      entries.set(k, e)
+    }
+    return e
+  }
+
+  export const Event = {
+    Changed: BusEvent.define(
+      "web_liveness.changed",
+      z.object({
+        sessionID: z.string(),
+        credentialID: z.string(),
+        state: z.enum(["live", "stale", "unknown"]),
+      }),
+    ),
+  }
+
+  function set(sessionID: string, credentialID: string, e: Entry, next: State): void {
+    if (e.state === next) return
+    e.state = next
+    Bus.publish(Event.Changed, { sessionID, credentialID, state: next })
+    log.info("liveness state changed", { sessionID, credentialID, state: next })
+  }
+
+  // Passive suspicion: called from http_replay when an authed replay for this credential comes back
+  // auth-denied. A single call does nothing; crossing THRESHOLD (and past the cooldown) triggers one
+  // confirmation probe. The probe is the de-noiser — if it says "live", the 401s were legitimate authz
+  // results and nothing is gated.
+  export function noteAuthFailure(sessionID: string, credentialID: string): void {
+    const e = entry(sessionID, credentialID)
+    e.suspicion++
+    if (e.suspicion >= THRESHOLD && !e.checking && Date.now() - e.lastCheck >= COOLDOWN_MS) {
+      void confirm(sessionID, credentialID).catch((err) =>
+        log.warn("liveness confirm failed", { sessionID, credentialID, err: String(err) }),
+      )
+    }
+  }
+
+  // Replay the credential's liveness probe with its CURRENT auth and classify the result.
+  // Fail-open: no probe available, a send error, or an ambiguous status (other 4xx / 5xx) leaves the
+  // state as-is / "unknown" and never gates — only a clear auth signal (401/403) or a redirect flips to
+  // "stale".
+  export async function confirm(sessionID: string, credentialID: string): Promise<State> {
+    const e = entry(sessionID, credentialID)
+    if (e.checking) return e.state
+    e.checking = true
+    try {
+      const probe = livenessProbeFor(sessionID, credentialID)
+      if (!probe) {
+        set(sessionID, credentialID, e, "unknown")
+        return e.state
+      }
+      const status = await sendProbe(sessionID, credentialID, probe.url)
+      e.lastCheck = Date.now()
+      e.suspicion = 0
+      if (status === undefined) return e.state // send error → fail-open, keep prior state
+      if (status >= 200 && status < 300) set(sessionID, credentialID, e, "live")
+      else if (status === 401 || status === 403 || (status >= 300 && status < 400))
+        set(sessionID, credentialID, e, "stale")
+      // else (other 4xx / 5xx): ambiguous server/endpoint issue, not a credential signal → no change.
+      return e.state
+    } finally {
+      e.checking = false
+    }
+  }
+
+  async function sendProbe(sessionID: string, credentialID: string, rawUrl: string): Promise<number | undefined> {
+    let url: URL
+    try {
+      url = new URL(rawUrl)
+    } catch {
+      return undefined
+    }
+    const origin = `${url.protocol}//${url.host}`
+    let msg: HttpMessage.Request = {
+      method: "GET",
+      target: (url.pathname || "/") + url.search,
+      version: "HTTP/1.1",
+      headers: [{ name: "Host", value: url.host }],
+      body: new Uint8Array(0),
+    }
+    // Apply the credential's auth for THIS host only (per-origin, same rule as replay's applyCredential).
+    const cred = WebCredential.getById(credentialID)
+    if (cred) {
+      const auth = WebCredential.authForHost(cred.authByHost, url.host.toLowerCase())
+      for (const [name, value] of Object.entries(auth)) msg = Mutate.setHeader(msg, name, value)
+    }
+    try {
+      const res = await governedSend(msg, origin, {
+        session: sessionID,
+        totalTimeoutMs: PROBE_TIMEOUT_MS,
+        followRedirects: false,
+      })
+      return res.response?.status
+    } catch (err) {
+      log.warn("liveness probe send failed", { sessionID, credentialID, err: String(err) })
+      return undefined
+    }
+  }
+
+  export function stateOf(sessionID: string, credentialID: string): State {
+    return entry(sessionID, credentialID).state
+  }
+
+  export function isStale(sessionID: string, credentialID: string): boolean {
+    return entries.get(keyOf(sessionID, credentialID))?.state === "stale"
+  }
+
+  // Dispatch gate: is any AUTHENTICATED (non-anonymous, has replayable auth) credential of this session
+  // confirmed stale? When true, the dispatcher holds new authed work until a re-auth refreshes it.
+  export function anyStale(sessionID: string): boolean {
+    for (const c of WebCredential.get(sessionID)) {
+      if (c.label.trim().toLowerCase() === "anonymous") continue
+      if (!WebCredential.anyAuth(c.authByHost)) continue
+      if (entries.get(keyOf(sessionID, c.id))?.state === "stale") return true
+    }
+    return false
+  }
+
+  // Drop a session's liveness state (called when its Vortex store / session is torn down).
+  export function drop(sessionID: string): void {
+    const prefix = `${sessionID}:`
+    for (const k of [...entries.keys()]) if (k.startsWith(prefix)) entries.delete(k)
+  }
+
+  // A human re-auth refreshes the credential's auth → WebCredential.Event.Updated fires. Clear any
+  // stale mark so the dispatch gate releases; the next suspicion/probe re-establishes "live".
+  const subscription = Instance.state(() => {
+    Bus.subscribe(WebCredential.Event.Updated, (ev) => {
+      for (const c of ev.properties.credentials) {
+        const e = entries.get(keyOf(ev.properties.sessionID, c.id))
+        if (e && e.state === "stale") {
+          e.suspicion = 0
+          set(ev.properties.sessionID, c.id, e, "unknown")
+        }
+      }
+    })
+    return {}
+  })
+
+  export function start(): void {
+    subscription()
+  }
+
+  // Test-only: reset in-memory state between cases.
+  export function reset(): void {
+    entries.clear()
+  }
+}

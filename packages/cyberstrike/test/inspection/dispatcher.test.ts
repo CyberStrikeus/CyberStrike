@@ -1,13 +1,29 @@
-import { describe, test, expect } from "bun:test"
+import { describe, test, expect, afterAll } from "bun:test"
 import path from "path"
 import { Instance } from "../../src/project/instance"
 import { Session } from "../../src/session"
 import { InspectionQueue } from "../../src/inspection/queue"
 import { InspectionDispatcher } from "../../src/inspection/dispatcher"
+import { Liveness } from "../../src/session/web/liveness"
+import { WebCredential } from "../../src/session/web/web-credential"
+import { ingestBrowserTransaction } from "../../src/session/web/vortex-bridge"
 import { Log } from "../../src/util/log"
 
 const projectRoot = path.join(__dirname, "../..")
 Log.init({ print: false })
+
+// Real local server for the liveness-gate test: /me is 401 while `srv.alive` is false (expired session).
+const srv = { alive: true }
+const gateServer = Bun.serve({
+  port: 0,
+  fetch(req) {
+    if (new URL(req.url).pathname === "/me" && !srv.alive) return new Response("expired", { status: 401 })
+    return new Response("ok", { status: 200 })
+  },
+})
+const gateBase = `http://127.0.0.1:${gateServer.port}`
+const gateHost = `127.0.0.1:${gateServer.port}`
+afterAll(() => gateServer.stop(true))
 
 function run(fn: (sessionID: string) => void | Promise<void>) {
   return Instance.provide({
@@ -149,6 +165,44 @@ describe("InspectionDispatcher", () => {
       expect(done).toBe(total)
       expect(max).toBeGreaterThan(1) // old batch loop would be 1 here (serialized)
       expect(q.count().examined).toBe(total)
+      expect(q.count().pending).toBe(0)
+    }))
+
+  // #76 phase 1 — the liveness gate. A confirmed-stale credential HOLDS dispatch (specialists must not
+  // test a dead session): the item stays pending (so the lifecycle stays out of "complete") and no
+  // dispatch runs. A human re-auth (WebCredential update) clears the stale mark and the loop resumes.
+  // End-to-end: a real stale probe sets the state, not a stub.
+  test("liveness gate holds dispatch while a credential is stale, resumes after re-auth (#76)", () =>
+    run(async (sid) => {
+      Liveness.reset()
+      Liveness.start()
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-me", method: "GET", url: `${gateBase}/me`, host: gateHost, identity: cred.id, response: { status: 200 } })
+      srv.alive = false
+      expect(await Liveness.confirm(sid, cred.id)).toBe("stale")
+
+      const q = new InspectionQueue(sid, "web")
+      q.flag({ key: "ep", label: "ep", meta: {} }, { type: "s", value: "v", priority: "medium" })
+      const router = { resolve: async () => ["spec"], prompt: () => "" } as any
+      const d = new InspectionDispatcher(q, router)
+      ;(d as any).running = true // loop() is driven directly; running lets wake() nudge it
+      let calls = 0
+      ;(d as any).dispatch = async () => {
+        calls++
+      }
+      const loopDone = (d as any).loop()
+      await new Promise((r) => setTimeout(r, 120))
+      expect(calls).toBe(0) // HELD — the credential is stale
+      expect(q.count().pending).toBe(1) // not drained → lifecycle not "complete"
+
+      // Human re-auth refreshes the credential → WebCredential.Event.Updated clears the stale mark.
+      WebCredential.update({ id: cred.id, sessionID: sid, headers: { "*": { Cookie: "sid=fresh" } } })
+      await new Promise((r) => setTimeout(r, 25)) // let the event drain + stale clear
+      d.wake() // re-evaluate the gate now instead of waiting the backstop poll
+      await loopDone
+
+      expect(calls).toBe(1) // resumed after re-auth
+      expect(q.count().examined).toBe(1)
       expect(q.count().pending).toBe(0)
     }))
 })

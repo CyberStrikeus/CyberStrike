@@ -4,6 +4,7 @@ import { SessionLifecycle } from "./lifecycle"
 import { WebInspectionRouter } from "./web-router"
 import { TriageRunner } from "./triage"
 import { EscalationRunner } from "./escalation"
+import { Liveness } from "@/session/web/liveness"
 import type { ActivitySource } from "@cyberstrike-io/plugin"
 
 interface Inst {
@@ -49,6 +50,10 @@ export function ensureWebInspection(sessionID: string): Inst {
   if (!inst.started) {
     InspectionDispatcher.register(inst.dispatcher)
     InspectionDispatcher.start()
+    // Credential-freshness gate (#76 phase 1): activate the WebCredential.Updated subscription that
+    // clears a stale mark on re-auth, so the dispatcher's liveness gate releases when the session is
+    // refreshed. Idempotent (Instance-scoped).
+    Liveness.start()
     // Specialist-in-flight source: while the dispatcher is draining the queue it is running spawned
     // WSTG child-sessions, so the lifecycle must not settle to "complete" yet. Registered here (not the
     // ingest bootstrap) so it is always present whenever inspection is actually started (#19).
