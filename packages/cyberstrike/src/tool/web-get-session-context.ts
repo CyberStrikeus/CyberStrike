@@ -16,7 +16,7 @@ const description = `Get the bounded web-application context for this session �
 It returns:
 - recent: the objects + functions Vortex extracted for the CURRENT endpoint, WITH their schema and observed values (the IDs each credential saw — your IDOR/mass-assignment substrate). This is everything you normally need; you do NOT have to fetch anything.
 - catalog: the NAMES of every object/function/role discovered app-wide (no schemas/values). For any name you want full detail on, call web_get_detail(kind, id).
-- credentials: auth credentials (tracking-cookie noise stripped).
+- credentials: auth credentials (tracking-cookie noise stripped), each with a status — "active" (the role's current session) or "expired" (a superseded session kept after a re-auth renewal). Replay an EXPIRED credential's auth to test whether the old session was invalidated on re-login (CWE-613); use the ACTIVE one for normal authed testing.
 - vulnerabilities: last 30 confirmed findings (dedup awareness).
 - recent_requests: the last 5 analyzed endpoints (id + method + path). For a request's full headers/body/response, call web_get_request_detail(id).
 - observations: the cross-credential IDOR shortlist (endpoints reached by 2+ credentials).
@@ -80,6 +80,11 @@ export const WebGetSessionContextTool = Tool.define("web_get_session_context", {
       items: credentials.map((c) => ({
         id: c.id,
         label: c.label,
+        // "active" is the current session for this role; "expired" is a SUPERSEDED one kept after a
+        // re-auth renewal. A role may list several — replay an EXPIRED credential's auth to test whether
+        // the old session was invalidated on re-login (CWE-613 / session fixation), and use the ACTIVE
+        // one for normal authed testing.
+        status: c.status,
         headers: stripHeaderNoise(c.headers),
         container_id: c.container_id,
         role_id: c.role_id,
