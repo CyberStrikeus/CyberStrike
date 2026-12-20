@@ -3,22 +3,44 @@ import { WebCredential } from "./web-credential"
 
 const log = Log.create({ service: "web-reauth" })
 
-// Re-auth (refresh) mode for a stale credential (issue #76, phase 2).
+// Re-auth (refresh) mode for a stale credential (issue #76).
 //
-// When a credential's session expires mid-run, the fix is to re-authenticate and REFRESH the existing
-// credential's auth — not to re-crawl. But a credentialed hackbrowser login captures traffic, and that
-// traffic normally flows into Vortex + the inspection pipeline, which would restart the whole
-// assessment (the "pressing record re-runs everything" problem the user hit). So while a session is in
-// refresh mode, an ingested request ONLY updates the credential's auth (captureAuthFromRaw) and is NOT
-// fed to Vortex/inspection. captureAuthFromRaw fires WebCredential.Updated, which clears the liveness
-// stale mark and releases the dispatch gate — so the EXISTING queue resumes where it paused, rather
-// than starting over.
+// When a credential's session expires mid-run, we RENEW: a fresh credential is minted for the same role
+// (WebCredential.renew — the old one is kept, marked expired, so subagents can still test it) and the
+// re-auth browser captures the new login into THAT fresh credential. Two concerns are tracked
+// separately:
+//
+//   - `active`  (ingest suppression): while set, an ingested request ONLY refreshes the fresh
+//     credential's auth and is NOT fed to Vortex/inspection — otherwise the re-login traffic would
+//     restart the whole assessment (the "pressing record re-runs everything" problem). Stays until the
+//     browser is closed (stopHackbrowser → end).
+//   - `pending` (dispatch gate): the renewal has not yet captured usable auth. The dispatcher holds
+//     while pending; it clears the instant the fresh credential gains auth, so the paused queue resumes
+//     as soon as the user has logged in — without waiting for them to close the browser.
 export namespace ReauthMode {
-  // sessionID → the credential being refreshed. Presence = refresh mode is active for that session.
-  const active = new Map<string, string>()
+  const active = new Map<string, string>() // sessionID → the fresh credential being captured into
+  const pending = new Set<string>() // sessionID → renewal not yet captured (gate hold)
 
+  // Mint a fresh credential for the stale one's role and enter refresh mode targeting it. Returns the
+  // NEW credential id (what the re-auth browser must capture into), or undefined if the stale credential
+  // is unknown.
+  export function prepare(sessionID: string, staleCredentialID: string): string | undefined {
+    const fresh = WebCredential.renew({ sessionID, from: staleCredentialID })
+    if (!fresh) return undefined
+    active.set(sessionID, fresh.id)
+    pending.add(sessionID)
+    log.info("re-auth: renewed credential, refresh mode started", {
+      sessionID,
+      from: staleCredentialID,
+      fresh: fresh.id,
+    })
+    return fresh.id
+  }
+
+  // Lower-level entry (kept for a caller that already minted/chose the credential to capture into).
   export function begin(sessionID: string, credentialID: string): void {
     active.set(sessionID, credentialID)
+    pending.add(sessionID)
     log.info("re-auth refresh mode started", { sessionID, credentialID })
   }
 
@@ -26,17 +48,25 @@ export namespace ReauthMode {
     return active.has(sessionID)
   }
 
+  // Gate hold: a renewal is underway and fresh auth is not captured yet.
+  export function isPending(sessionID: string): boolean {
+    return pending.has(sessionID)
+  }
+
   export function credential(sessionID: string): string | undefined {
     return active.get(sessionID)
   }
 
   export function end(sessionID: string): void {
-    if (active.delete(sessionID)) log.info("re-auth refresh mode ended", { sessionID })
+    const had = active.delete(sessionID)
+    pending.delete(sessionID)
+    if (had) log.info("re-auth refresh mode ended", { sessionID })
   }
 
   // Ingest hook. Returns true when it consumed the ingest as an auth-only refresh (the caller then
-  // returns early, never touching Vortex/inspection). Returns false when the session is not refreshing,
-  // so normal ingest proceeds. Never throws — a refresh-capture failure must not drop the request path.
+  // returns early, never touching Vortex/inspection). Once the fresh credential gains usable auth the
+  // renewal is "captured": the gate (pending) clears so dispatch resumes, while ingest stays suppressed
+  // (active) until the browser is closed. Never throws.
   export function handleIngest(
     sessionID: string,
     credentialID: string | undefined,
@@ -46,6 +76,13 @@ export namespace ReauthMode {
     if (credentialID && rawRequest) {
       try {
         WebCredential.captureAuthFromRaw({ sessionID, credentialID, rawRequest })
+        if (credentialID === active.get(sessionID) && pending.has(sessionID)) {
+          const cred = WebCredential.getById(credentialID)
+          if (cred && WebCredential.anyAuth(cred.authByHost)) {
+            pending.delete(sessionID)
+            log.info("re-auth: fresh session captured — releasing dispatch gate", { sessionID, credentialID })
+          }
+        }
       } catch (err) {
         log.warn("re-auth capture failed", { sessionID, credentialID, err: String(err) })
       }

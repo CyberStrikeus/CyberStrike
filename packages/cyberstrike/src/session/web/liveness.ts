@@ -171,6 +171,7 @@ export namespace Liveness {
   export function staleCredentials(sessionID: string): string[] {
     const out: string[] = []
     for (const c of WebCredential.get(sessionID)) {
+      if (c.status === "expired") continue // a superseded credential is kept for testing, never gates
       if (c.label.trim().toLowerCase() === "anonymous") continue
       if (!WebCredential.anyAuth(c.authByHost)) continue
       if (entries.get(keyOf(sessionID, c.id))?.state === "stale") out.push(c.id)
@@ -197,6 +198,7 @@ export namespace Liveness {
   export async function heartbeat(sessionID: string): Promise<void> {
     if (ReauthMode.isActive(sessionID)) return
     for (const c of WebCredential.get(sessionID)) {
+      if (c.status === "expired") continue // don't heartbeat superseded credentials
       if (c.label.trim().toLowerCase() === "anonymous") continue
       if (!WebCredential.anyAuth(c.authByHost)) continue
       const e = entry(sessionID, c.id)

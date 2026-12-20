@@ -75,6 +75,9 @@ export namespace WebCredential {
       headers: z.record(z.string(), z.string()),
       // Per-host auth, the source of truth for host-scoped replay.
       authByHost: z.record(z.string(), z.record(z.string(), z.string())).default({}),
+      // Lifecycle (#76): "active" is the current credential for its role; "expired" is a superseded one
+      // kept for comparison (a renew mints a new active and expires the old). Legacy rows read "active".
+      status: z.enum(["active", "expired"]).default("active"),
       container_id: z.string().optional(),
       role_id: z.string().optional(),
       time: z.object({
@@ -115,6 +118,7 @@ export namespace WebCredential {
           session_id: input.sessionID,
           label: input.label,
           headers: authByHost,
+          status: "active",
           container_id: input.containerID ?? null,
           role_id: input.roleID ?? null,
           time_created: now,
@@ -132,6 +136,7 @@ export namespace WebCredential {
       label: input.label,
       headers: input.headers ?? {},
       authByHost,
+      status: "active",
       container_id: input.containerID,
       role_id: input.roleID,
       time: { created: now, updated: now },
@@ -242,7 +247,42 @@ export namespace WebCredential {
   // SQLite collations. The FIRST-registered casing is kept as canonical.
   export function getByLabel(sessionID: string, label: string): Info | undefined {
     const target = label.trim().toLowerCase()
-    return get(sessionID).find((c) => c.label.trim().toLowerCase() === target)
+    const matches = get(sessionID).filter((c) => c.label.trim().toLowerCase() === target)
+    // A role may now have several credentials over time (renewed sessions). Label lookups want the
+    // CURRENT one → prefer the active credential, falling back to the first match (all legacy = active).
+    return matches.find((c) => c.status === "active") ?? matches[0]
+  }
+
+  // All credentials for a role (newest/active first), so a specialist can test with the current session
+  // AND any superseded ones (e.g. does the expired session still work? → broken session invalidation).
+  export function forRole(sessionID: string, roleID: string): Info[] {
+    return get(sessionID)
+      .filter((c) => c.role_id === roleID)
+      .sort((a, b) => (a.status === b.status ? b.time.updated - a.time.updated : a.status === "active" ? -1 : 1))
+  }
+
+  export function activeForRole(sessionID: string, roleID: string): Info | undefined {
+    return forRole(sessionID, roleID).find((c) => c.status === "active")
+  }
+
+  // Mark a credential superseded (kept, not deleted).
+  export function expire(id: string, sessionID: string): void {
+    update({ id, sessionID, status: "expired" })
+  }
+
+  // Renew a role's session: mint a NEW active credential (same label/role, no auth yet — the re-login
+  // fills it) and mark the prior active credential(s) for that identity expired. Returns the fresh
+  // credential (its id is what the re-auth browser captures into). The old credential is preserved so
+  // subagents can still test it.
+  export function renew(input: { sessionID: string; from: string }): Info | undefined {
+    const old = getById(input.from)
+    if (!old || old.session_id !== input.sessionID) return undefined
+    const sameIdentity = (c: Info) =>
+      old.role_id ? c.role_id === old.role_id : c.label.trim().toLowerCase() === old.label.trim().toLowerCase()
+    for (const c of get(input.sessionID)) {
+      if (c.status === "active" && sameIdentity(c)) expire(c.id, input.sessionID)
+    }
+    return add({ sessionID: input.sessionID, label: old.label, roleID: old.role_id, containerID: old.container_id })
   }
 
   function rowToInfo(row: typeof WebCredentialTable.$inferSelect): Info {
@@ -253,6 +293,7 @@ export namespace WebCredential {
       label: row.label,
       headers: flattenAuth(authByHost),
       authByHost,
+      status: row.status ?? "active",
       container_id: row.container_id ?? undefined,
       role_id: row.role_id ?? undefined,
       time: { created: row.time_created, updated: row.time_updated },
@@ -315,6 +356,7 @@ export namespace WebCredential {
     id: string
     sessionID: string
     headers?: AuthByHost
+    status?: "active" | "expired"
     label?: string
     containerID?: string
     roleID?: string
@@ -334,6 +376,10 @@ export namespace WebCredential {
 
       if (input.headers !== undefined) {
         updates.headers = input.headers
+      }
+
+      if (input.status !== undefined) {
+        updates.status = input.status
       }
 
       if (input.label !== undefined) {
