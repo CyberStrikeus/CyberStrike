@@ -2,6 +2,7 @@ import { describe, expect, test, afterAll } from "bun:test"
 import { Liveness } from "../../../src/session/web/liveness"
 import { WebCredential } from "../../../src/session/web/web-credential"
 import { ingestBrowserTransaction, livenessProbeFor, loginRequestFor, dropSession } from "../../../src/session/web/vortex-bridge"
+import { ReauthMode } from "../../../src/session/web/reauth"
 import { Session } from "../../../src/session"
 import { Instance } from "../../../src/project/instance"
 import { tmpdir } from "../../fixture/fixture"
@@ -152,6 +153,52 @@ describe("loginRequestFor — re-auth locator (#76 phase 2)", () => {
       const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
       ingestBrowserTransaction({ sessionID: sid, requestID: "t-data", method: "GET", url: `${base}/api/data`, host, identity: cred.id, response: { status: 200 } })
       expect(loginRequestFor(sid, cred.id)).toBeUndefined()
+    })
+  })
+})
+
+describe("Liveness — active heartbeat (#76 phase 3)", () => {
+  test("detects expiry proactively on a due credential (no passive 401 needed)", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = false
+      await Liveness.heartbeat(sid) // first probe is due (lastCheck=0)
+      expect(Liveness.isStale(sid, id)).toBe(true)
+      expect(Liveness.anyStale(sid)).toBe(true)
+    })
+  })
+
+  test("paces probes — a credential checked within the interval is not re-probed", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = true
+      await Liveness.heartbeat(sid)
+      expect(Liveness.stateOf(sid, id)).toBe("live")
+      // Session dies, but the next heartbeat is within the interval → NOT re-probed → stays "live".
+      srv.alive = false
+      await Liveness.heartbeat(sid)
+      expect(Liveness.stateOf(sid, id)).toBe("live")
+    })
+  })
+
+  test("skips the heartbeat entirely while the session is re-authenticating", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      ReauthMode.begin(sid, id)
+      srv.alive = false
+      await Liveness.heartbeat(sid) // suppressed — mid-refresh
+      expect(Liveness.stateOf(sid, id)).toBe("unknown")
+      ReauthMode.end(sid)
+    })
+  })
+
+  test("ignores anonymous / no-auth credentials", async () => {
+    await withSession(async (sid) => {
+      const anon = WebCredential.add({ sessionID: sid, label: "anonymous" })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-me", method: "GET", url: `${base}/me`, host, identity: anon.id, response: { status: 200 } })
+      srv.alive = false
+      await Liveness.heartbeat(sid)
+      expect(Liveness.anyStale(sid)).toBe(false)
     })
   })
 })
