@@ -5,7 +5,59 @@ import { WebInspectionRouter } from "./web-router"
 import { TriageRunner } from "./triage"
 import { EscalationRunner } from "./escalation"
 import { Liveness } from "@/session/web/liveness"
+import { ReauthMode } from "@/session/web/reauth"
+import { loginRequestFor } from "@/session/web/vortex-bridge"
+import { launchHackbrowser } from "@/tool/hackbrowser-launcher"
+import { HBLog } from "@/session/web/hblog"
+import { HackbrowserStatus } from "@/session/hackbrowser-status"
+import { Bus } from "@/bus"
+import { Log } from "@/util/log"
 import type { ActivitySource } from "@cyberstrike-io/plugin"
+
+const log = Log.create({ service: "reauth-autopilot" })
+
+// Auto re-auth (#76): the user runs an AGENTIC pipeline — they should not babysit subagents or manually
+// trigger re-login. So when a credential is confirmed stale, the SYSTEM opens the refresh-mode browser
+// itself; the only human step is completing the actual login (CAPTCHA/2FA can't be driven in code).
+// Opt out with CYBERSTRIKE_LIVENESS_AUTO_REAUTH=0 (then web_reauth / the sidebar is the manual path).
+const AUTO_REAUTH =
+  process.env.CYBERSTRIKE_LIVENESS_AUTO_REAUTH !== "0" && process.env.CYBERSTRIKE_LIVENESS_AUTO_REAUTH !== "false"
+
+let reauthWired = false
+function ensureReauthAutopilot(): void {
+  if (reauthWired || !AUTO_REAUTH) return
+  reauthWired = true
+  Bus.subscribe(Liveness.Event.Changed, (e) => {
+    if (e.properties.state !== "stale") return
+    const sessionID = e.properties.sessionID
+    const credentialID = e.properties.credentialID
+    // Only auto-open for a session that actually ran a hackbrowser (there's a browser context to
+    // refresh). Absent in unit tests / synthetic staleness → never spawns a real browser there.
+    if (!HackbrowserStatus.get(sessionID)) return
+    // Already re-authenticating this session → the browser is open; don't spawn a second one.
+    if (ReauthMode.isActive(sessionID)) return
+    const login = loginRequestFor(sessionID, credentialID)
+    if (!login) {
+      HBLog.record(sessionID, "server", "auto-reauth-skip", { reason: "no captured login request", credentialID })
+      log.warn("stale credential but no login request to reopen — manual web_reauth needed", { sessionID, credentialID })
+      return
+    }
+    const target =
+      login.pageUrl ??
+      (() => {
+        try {
+          return new URL(login.url).origin
+        } catch {
+          return login.url
+        }
+      })()
+    HBLog.record(sessionID, "server", "auto-reauth", { credentialID, target })
+    log.info("stale credential — auto-opening refresh browser for re-login", { sessionID, credentialID, target })
+    void launchHackbrowser({ target, sessionID, credentials: [credentialID], refresh: true }).catch((err) =>
+      HBLog.record(sessionID, "server", "auto-reauth-failed", { credentialID, err: String(err) }),
+    )
+  })
+}
 
 interface Inst {
   queue: InspectionQueue
@@ -58,6 +110,9 @@ export function ensureWebInspection(sessionID: string): Inst {
     // interval, so an expiry during a quiet period is caught too (not only via a passive 401).
     Liveness.startHeartbeat()
     Liveness.registerHeartbeat(sessionID)
+    // Auto re-auth (#76): on confirmed stale, the system opens the refresh browser itself — no user
+    // babysitting. Process-wide subscription, idempotent.
+    ensureReauthAutopilot()
     // Specialist-in-flight source: while the dispatcher is draining the queue it is running spawned
     // WSTG child-sessions, so the lifecycle must not settle to "complete" yet. Registered here (not the
     // ingest bootstrap) so it is always present whenever inspection is actually started (#19).
