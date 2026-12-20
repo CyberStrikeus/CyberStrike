@@ -1,3 +1,6 @@
+import z from "zod"
+import { Bus } from "@/bus"
+import { BusEvent } from "@/bus/bus-event"
 import { Log } from "@/util/log"
 import { WebCredential } from "./web-credential"
 
@@ -20,6 +23,16 @@ const log = Log.create({ service: "web-reauth" })
 export namespace ReauthMode {
   const active = new Map<string, string>() // sessionID → the fresh credential being captured into
   const pending = new Set<string>() // sessionID → renewal not yet captured (gate hold)
+  const renewedFrom = new Map<string, string>() // sessionID → the expired credential this renewal replaced
+
+  export const Event = {
+    // Fired once a renewal has captured usable auth into the fresh credential. Carries the now-expired
+    // credential so a subscriber can check whether its old session is STILL accepted (CWE-613).
+    Renewed: BusEvent.define(
+      "web_reauth.renewed",
+      z.object({ sessionID: z.string(), expired: z.string(), fresh: z.string() }),
+    ),
+  }
 
   // Mint a fresh credential for the stale one's role and enter refresh mode targeting it. Returns the
   // NEW credential id (what the re-auth browser must capture into), or undefined if the stale credential
@@ -29,6 +42,7 @@ export namespace ReauthMode {
     if (!fresh) return undefined
     active.set(sessionID, fresh.id)
     pending.add(sessionID)
+    renewedFrom.set(sessionID, staleCredentialID)
     log.info("re-auth: renewed credential, refresh mode started", {
       sessionID,
       from: staleCredentialID,
@@ -60,6 +74,7 @@ export namespace ReauthMode {
   export function end(sessionID: string): void {
     const had = active.delete(sessionID)
     pending.delete(sessionID)
+    renewedFrom.delete(sessionID)
     if (had) log.info("re-auth refresh mode ended", { sessionID })
   }
 
@@ -81,6 +96,8 @@ export namespace ReauthMode {
           if (cred && WebCredential.anyAuth(cred.authByHost)) {
             pending.delete(sessionID)
             log.info("re-auth: fresh session captured — releasing dispatch gate", { sessionID, credentialID })
+            const expired = renewedFrom.get(sessionID)
+            if (expired) Bus.publish(Event.Renewed, { sessionID, expired, fresh: credentialID })
           }
         }
       } catch (err) {
