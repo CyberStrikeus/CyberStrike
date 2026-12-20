@@ -158,12 +158,19 @@ export namespace Liveness {
   // Dispatch gate: is any AUTHENTICATED (non-anonymous, has replayable auth) credential of this session
   // confirmed stale? When true, the dispatcher holds new authed work until a re-auth refreshes it.
   export function anyStale(sessionID: string): boolean {
+    return staleCredentials(sessionID).length > 0
+  }
+
+  // The authenticated credentials of this session currently confirmed stale (ids). Used by web_reauth to
+  // pick which credential to re-login when the caller doesn't name one.
+  export function staleCredentials(sessionID: string): string[] {
+    const out: string[] = []
     for (const c of WebCredential.get(sessionID)) {
       if (c.label.trim().toLowerCase() === "anonymous") continue
       if (!WebCredential.anyAuth(c.authByHost)) continue
-      if (entries.get(keyOf(sessionID, c.id))?.state === "stale") return true
+      if (entries.get(keyOf(sessionID, c.id))?.state === "stale") out.push(c.id)
     }
-    return false
+    return out
   }
 
   // Drop a session's liveness state (called when its Vortex store / session is torn down).

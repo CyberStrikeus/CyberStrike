@@ -276,6 +276,17 @@ tool also enforces a per-host permission gate, but you ask regardless.
 `cyberstrike hackbrowser <target>` from the CLI) — same backend. If a credentialed
 crawl is needed (manual login), prefer pointing the user to `/hackbrowser`.
 
+### web_reauth — session expired mid-run
+
+A web run can pause because an authenticated credential's session EXPIRED (idle
+timeout / logout). The pipeline holds dispatch so specialists don't test a dead
+session, and a credential is reported stale. When that happens, call **web_reauth**
+(no args — it picks the stale credential): it reopens a browser at the login page so
+the user logs in again (they complete any CAPTCHA / 2FA themselves). The re-login ONLY
+refreshes the credential — it does NOT re-crawl — and the paused queue resumes
+automatically. Do not re-run `/hackbrowser` for this (that restarts the whole crawl);
+use `web_reauth` to refresh and continue.
+
 ### Reverse Engineering Pipeline (SCALPEL / re-agent)
 
 The RE pipeline delegates to 7 specialists powered by REA MCP server (130+ tools across 18 tool families):

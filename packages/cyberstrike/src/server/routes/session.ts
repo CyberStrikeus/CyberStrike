@@ -24,6 +24,7 @@ import { Normalize } from "../../session/normalize"
 import { IngestSummary } from "../../session/ingest-summary"
 import { IngestQueue } from "../../session/ingest-queue"
 import { WebCredential } from "../../session/web/web-credential"
+import { ReauthMode } from "../../session/web/reauth"
 import { WebRole } from "../../session/web/web-role"
 import { WebJs } from "../../session/web/web-js"
 import { WebStats } from "../../session/web/web-stats"
@@ -2154,6 +2155,14 @@ export const SessionRoutes = lazy(() =>
           })
           credentialID = cred.id
           log.info("credential registered", { sessionID, credentialID, label: body.credential.label })
+        }
+
+        // Re-auth (refresh) mode (#76 phase 2): while refreshing a stale credential, an ingested request
+        // ONLY updates that credential's auth — it must NOT feed Vortex/inspection, or the whole
+        // assessment restarts (the "pressing record re-runs everything" problem). captureAuthFromRaw
+        // fires WebCredential.Updated → the liveness gate releases and the EXISTING queue resumes.
+        if (ReauthMode.handleIngest(sessionID, credentialID, body.text)) {
+          return c.json({ sessionID, refreshed: true })
         }
 
         const ingestDryRun = process.env.CYBERSTRIKE_INGEST_DRY_RUN === "true"

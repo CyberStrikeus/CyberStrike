@@ -680,6 +680,41 @@ export function livenessProbeFor(sessionID: string, credentialID: string): { met
   return { method: "GET", url: candidates[0].request.url }
 }
 
+// Locate the request that ESTABLISHED this credential's session, so a re-auth knows WHERE/HOW to log
+// back in (#76 phase 2). The signal: under this identity, a request whose RESPONSE carries Set-Cookie
+// and/or that targets a login-ish endpoint — that is what a re-login repeats. Prefer POST + Set-Cookie
+// + a login-ish path. Returns the captured request id (so the caller can read its raw_request / replay
+// it) plus method+url. Undefined when the corpus shows no login request for the identity.
+const LOGIN_PATH_HINT = /\/(login|log-in|signin|sign-in|auth|authenticate|session|sessions|oauth|token|sso|account\/login)\b/i
+export function loginRequestFor(
+  sessionID: string,
+  credentialID: string,
+): { method: string; url: string; requestId: string; pageUrl?: string } | undefined {
+  let best: Transaction | undefined
+  let bestScore = Number.POSITIVE_INFINITY
+  try {
+    for (const t of storeFor(sessionID).all()) {
+      if (t.identity !== credentialID) continue
+      const setCookie = (t.response?.headers ?? []).some((h) => h.name.toLowerCase() === "set-cookie")
+      const loginPath = LOGIN_PATH_HINT.test(t.request.url)
+      if (!setCookie && !loginPath) continue
+      const isPost = t.request.method.toUpperCase() === "POST"
+      // Lower is better: a login POST that set a cookie on a login path is the strongest signal.
+      const scored = (isPost ? 0 : 2) + (setCookie ? 0 : 1) + (loginPath ? 0 : 1)
+      if (scored < bestScore) {
+        bestScore = scored
+        best = t
+      }
+    }
+  } catch {
+    return undefined
+  }
+  if (!best) return undefined
+  // pageUrl = the page the login was submitted from (the login FORM page) — the right place to reopen
+  // the browser for a re-login, falling back (at the caller) to the request's own origin.
+  return { method: best.request.method, url: best.request.url, requestId: best.id, pageUrl: best.pageUrl }
+}
+
 // ACTIVE injection probing on the live corpus — the path in Vortex that SENDS payloads to the
 // target (that IS how a probe produces a signal). Runs automatically in the BACKGROUND after ingest
 // (no manual trigger needed), draining unprobed inject points so an injection point with no passive

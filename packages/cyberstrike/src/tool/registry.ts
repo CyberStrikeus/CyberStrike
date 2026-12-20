@@ -57,6 +57,7 @@ import { WebUpdateCredentialClaimsTool } from "./web-update-credential-claims"
 import { WebUpdateCredentialTool } from "./web-update-credential"
 import { CsrfExtractTool } from "./csrf-extract"
 import { HackbrowserTool } from "./hackbrowser"
+import { WebReauthTool } from "./web-reauth"
 import { AddIntelTool } from "./intel"
 import { CloudRecordAssetTool } from "./cloud-record-asset"
 import { CloudRecordEdgeTool } from "./cloud-record-edge"
@@ -231,6 +232,7 @@ export namespace ToolRegistry {
       // Hackbrowser — autonomous crawler that produces captures for
       // the Vortex ingest pipeline. Upstream of the rest of the web pipeline.
       HackbrowserTool,
+      WebReauthTool,
       // Methodology Engine Tools — intelligence, coverage, chain detection
       AddIntelTool,
       CloudRecordAssetTool,
