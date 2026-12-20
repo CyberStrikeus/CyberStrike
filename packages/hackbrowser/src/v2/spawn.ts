@@ -234,6 +234,24 @@ export function stageExtension(srcDir: string, outDir: string = join(tmpdir(), "
 // is ONLY a downloader here — CyberStrike still spawns the binary itself and injects the extension
 // via --load-extension; nothing drives the browser through puppeteer. Mirrors the skill-corpus
 // first-run fetch: branded progress on stderr, soft-fail (returns null) when offline.
+// Bound the one-time CfT download so a blocked/slow network fails fast with an actionable message
+// instead of hanging the first /hackbrowser launch. Metadata (resolveBuildId) is small; install is a
+// ~150MB download, so its window is generous — the point is to cap an infinite stall, not slow links.
+const RESOLVE_TIMEOUT = 30_000
+const INSTALL_TIMEOUT = 300_000
+function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>
+  return Promise.race([
+    p.then((v) => {
+      clearTimeout(timer)
+      return v
+    }),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`timed out after ${ms}ms: ${what}`)), ms)
+    }),
+  ])
+}
+
 export async function ensureChrome(): Promise<string | null> {
   const existing = findBrowser()
   if (existing) return existing
@@ -242,11 +260,15 @@ export async function ensureChrome(): Promise<string | null> {
   if (!platform) return null
   process.stderr.write("\n  \x1b[36m◆ CyberStrike\x1b[0m — first run: downloading Chrome for Testing…\n")
   try {
-    const buildId = await resolveBuildId(Browser.CHROME, platform, "stable")
-    await install({ browser: Browser.CHROME, buildId, cacheDir: csBrowsersDir(), platform })
+    const buildId = await withTimeout(resolveBuildId(Browser.CHROME, platform, "stable"), RESOLVE_TIMEOUT, "resolve Chrome build id")
+    await withTimeout(install({ browser: Browser.CHROME, buildId, cacheDir: csBrowsersDir(), platform }), INSTALL_TIMEOUT, "download Chrome for Testing")
     process.stderr.write("  \x1b[32m✓\x1b[0m browser ready\n\n")
-  } catch {
-    process.stderr.write("  \x1b[33m⚠\x1b[0m couldn't download Chrome for Testing (offline?) — /hackbrowser needs it\n\n")
+  } catch (e) {
+    const timedOut = e instanceof Error && /timed out/i.test(e.message)
+    process.stderr.write(
+      `  \x1b[33m⚠\x1b[0m couldn't download Chrome for Testing (${timedOut ? "timed out — offline or blocked by a proxy" : "offline?"}) — ` +
+        `/hackbrowser needs it. Install Chrome for Testing (or a Chromium / Brave build), then retry.\n\n`,
+    )
     return null
   }
   return findBrowser()
