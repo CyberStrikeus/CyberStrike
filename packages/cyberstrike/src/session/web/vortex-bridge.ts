@@ -646,6 +646,40 @@ export function vortexCaptures(sessionID: string): { requests: VortexCaptureRequ
   }
 }
 
+// Pick a session-liveness probe for a credential: a stable authed GET that returned 200 under THIS
+// identity, usable later to re-check "is this session still alive?" by replaying it with the
+// credential's CURRENT auth (see session/web/liveness.ts). NOT the Vortex injection canary (a
+// different concept — reflection detection). Selection is deterministic and favours an
+// identity-reflecting endpoint (…/me, …/account) with no query string, so the probe tends to be one
+// that 401s when the session dies rather than a public page that 200s either way. Returns undefined
+// when the corpus has no suitable authed GET (caller then treats liveness as "unknown" / fail-open).
+const LIVENESS_IDENTITY_HINT = /\/(me|account|profile|dashboard|home|session|user|whoami|current|settings)\b/i
+export function livenessProbeFor(sessionID: string, credentialID: string): { method: string; url: string } | undefined {
+  const pick = (t: Transaction): boolean => {
+    if (t.identity !== credentialID) return false
+    if (t.request.method.toUpperCase() !== "GET") return false
+    if (t.response?.status !== 200) return false
+    const kind = DataCollector.classify(pathFromUrl(t.request.url), header(t.response?.headers ?? [], "content-type"))
+    return kind !== "js" && kind !== "static"
+  }
+  const candidates: Transaction[] = []
+  try {
+    for (const t of storeFor(sessionID).all()) if (pick(t)) candidates.push(t)
+  } catch {
+    return undefined
+  }
+  if (candidates.length === 0) return undefined
+  const score = (t: Transaction): number => {
+    const u = t.request.url
+    const hinted = LIVENESS_IDENTITY_HINT.test(u) ? 0 : 1
+    const hasQuery = u.includes("?") ? 1 : 0
+    // identity-hinted first, then no-query, then shortest path (stable, low-parameter).
+    return hinted * 1000 + hasQuery * 100 + Math.min(99, pathFromUrl(u).length)
+  }
+  candidates.sort((a, b) => score(a) - score(b))
+  return { method: "GET", url: candidates[0].request.url }
+}
+
 // ACTIVE injection probing on the live corpus — the path in Vortex that SENDS payloads to the
 // target (that IS how a probe produces a signal). Runs automatically in the BACKGROUND after ingest
 // (no manual trigger needed), draining unprobed inject points so an injection point with no passive
