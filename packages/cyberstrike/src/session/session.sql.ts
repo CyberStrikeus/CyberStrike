@@ -219,6 +219,11 @@ export const WebCredentialTable = sqliteTable(
     headers: text({ mode: "json" }).$type<Record<string, Record<string, string>>>().notNull(),
     container_id: text(), // Firefox container ID for sync
     role_id: text(),
+    // Credential lifecycle (#76): a role keeps MULTIPLE credentials over time — when a session expires
+    // and is renewed, a NEW credential is minted for the same role and the prior one is marked expired
+    // (never replaced), so subagents can still test the old one (e.g. "is the expired session still
+    // accepted?" → broken session invalidation). Nullable: legacy rows read as "active".
+    status: text().$type<"active" | "expired">(),
     ...Timestamps,
   },
   (table) => [

@@ -5,6 +5,7 @@ import { Session } from "@/session"
 import { SessionPrompt } from "@/session/prompt"
 import { Instance } from "@/project/instance"
 import { Liveness } from "@/session/web/liveness"
+import { ReauthMode } from "@/session/web/reauth"
 import type { InspectionRouter } from "@cyberstrike-io/plugin"
 import { InspectionQueue } from "./queue"
 import { InspectionTranscript } from "./transcript"
@@ -103,7 +104,9 @@ export class InspectionDispatcher {
       // items stay pending (not examined), so the lifecycle won't report "complete"; the loop falls
       // through to the wait below (not a spin, not a return) until a human re-auth clears the gate. The
       // backstop poll re-evaluates, so dispatch resumes on its own once the credential is refreshed.
-      const paused = Liveness.anyStale(this.queue.sessionID)
+      // Hold while an active credential is stale OR a renewal is in progress (the freshly-minted active
+      // credential has no auth until the user re-logs in) — resume once the new session is captured.
+      const paused = Liveness.anyStale(this.queue.sessionID) || ReauthMode.isPending(this.queue.sessionID)
       // Top up to CONCURRENCY in flight. markDispatched removes a claimed item from pending(), so this
       // never re-claims one already running; no-agent items are drained immediately so they don't park
       // the queue. Claims are bounded to CONCURRENCY, so a huge backlog never balloons the lease set.

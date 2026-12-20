@@ -245,3 +245,37 @@ describe("WebCredential — per-origin auth (auth is host-scoped, not one flat b
     })
   })
 })
+
+describe("WebCredential versioning — a role keeps multiple credentials (#76)", () => {
+  test("renew mints a new active credential and expires the old; both are kept for the role", async () => {
+    await withSession(async (sid) => {
+      const role = WebRole.add({ sessionID: sid, name: "Admin", level: 3, discoveredFrom: "user" })
+      const v1 = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=OLD" }, roleID: role.id })
+      expect(v1.status).toBe("active")
+
+      const v2 = WebCredential.renew({ sessionID: sid, from: v1.id })!
+      expect(v2.id).not.toBe(v1.id)
+      expect(v2.status).toBe("active")
+      expect(v2.role_id).toBe(role.id)
+      // old is kept, now expired
+      expect(WebCredential.getById(v1.id)!.status).toBe("expired")
+      // both present for the role, active first
+      const all = WebCredential.forRole(sid, role.id)
+      expect(all.map((c) => c.id)).toEqual([v2.id, v1.id])
+      expect(WebCredential.activeForRole(sid, role.id)!.id).toBe(v2.id)
+      // label lookups resolve to the current (active) credential
+      expect(WebCredential.getByLabel(sid, "admin")!.id).toBe(v2.id)
+    })
+  })
+
+  test("the expired credential retains its old auth (so a subagent can test if it still works)", async () => {
+    await withSession(async (sid) => {
+      const role = WebRole.add({ sessionID: sid, name: "Admin", level: 3, discoveredFrom: "user" })
+      const v1 = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=OLD" }, roleID: role.id })
+      WebCredential.renew({ sessionID: sid, from: v1.id })
+      const old = WebCredential.getById(v1.id)!
+      expect(old.status).toBe("expired")
+      expect(old.authByHost["*"]).toEqual({ Cookie: "sid=OLD" }) // old session preserved
+    })
+  })
+})

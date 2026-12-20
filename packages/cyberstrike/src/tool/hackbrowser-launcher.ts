@@ -79,12 +79,16 @@ export async function launchHackbrowser(opts: LauncherOptions): Promise<KickOffR
   // v2: NO crawl worker. Enqueue the roles for sequential setup, then open the
   // orchestrator browser with the first credential so the extension panel reflects
   // what the user typed. Remaining credentials spawn one at a time via Start capture.
-  const creds = opts.credentials ?? []
-  // Re-auth (refresh) mode: mark the session so ingest only refreshes the stale credential's auth (no
-  // Vortex/inspection → the paused run resumes, not restarts). Requires the one stale credential.
+  const creds = [...(opts.credentials ?? [])]
+  // Re-auth (refresh) mode: RENEW — mint a fresh credential for the stale one's role (the old one is
+  // kept, expired) and open the browser to capture the re-login into the FRESH credential. Ingest stays
+  // auth-only (no Vortex/inspection) so the paused run resumes, not restarts. creds[0] is the stale id in;
+  // it is swapped for the fresh id the browser captures into.
   if (opts.refresh) {
     if (!creds[0]) throw new Error("refresh mode requires the stale credential id")
-    ReauthMode.begin(opts.sessionID, creds[0])
+    const fresh = ReauthMode.prepare(opts.sessionID, creds[0])
+    if (!fresh) throw new Error("refresh mode: stale credential not found")
+    creds[0] = fresh
   }
   SessionPrompt.setRunModel(opts.sessionID, opts.model)
   RoleQueue.enqueue(opts.sessionID, creds)
