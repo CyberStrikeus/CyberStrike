@@ -14,6 +14,7 @@ import { HackbrowserStatus } from "../session/hackbrowser-status"
 import { RoleQueue } from "../session/web/role-queue"
 import { SpawnedProfiles } from "../session/web/spawned-profiles"
 import { SessionPrompt } from "../session/prompt"
+import { ReauthMode } from "../session/web/reauth"
 const log = Log.create({ service: "hackbrowser-launcher" })
 
 // v2 runs: no crawl worker — just the orchestrator browser + the role queue. Tracks the
@@ -49,6 +50,10 @@ export interface LauncherOptions {
   // Soft signal — forwarded to worker as { type: "abort" } IPC message.
   // INTEGRATION.md §10.6.
   signal?: AbortSignal
+  // Re-auth (refresh) mode (#76 phase 2): open a browser ONLY to re-login a stale credential and refresh
+  // its auth — captured traffic updates the credential but is NOT fed to Vortex/inspection, so the
+  // paused assessment resumes instead of restarting. Requires exactly one credential (the stale one).
+  refresh?: boolean
 }
 
 /**
@@ -75,14 +80,21 @@ export async function launchHackbrowser(opts: LauncherOptions): Promise<KickOffR
   // orchestrator browser with the first credential so the extension panel reflects
   // what the user typed. Remaining credentials spawn one at a time via Start capture.
   const creds = opts.credentials ?? []
+  // Re-auth (refresh) mode: mark the session so ingest only refreshes the stale credential's auth (no
+  // Vortex/inspection → the paused run resumes, not restarts). Requires the one stale credential.
+  if (opts.refresh) {
+    if (!creds[0]) throw new Error("refresh mode requires the stale credential id")
+    ReauthMode.begin(opts.sessionID, creds[0])
+  }
   SessionPrompt.setRunModel(opts.sessionID, opts.model)
   RoleQueue.enqueue(opts.sessionID, creds)
   // Bound the AI crawl to the target domain (+ any explicit scope) so it can't wander off-site.
   WebScope.ensure(opts.sessionID, opts.target, opts.scope)
-  HBLog.record(opts.sessionID, "server", "launch", { target: opts.target, csUrl: Server.url().toString(), scope: WebScope.label(opts.sessionID) })
+  HBLog.record(opts.sessionID, "server", opts.refresh ? "reauth-launch" : "launch", { target: opts.target, csUrl: Server.url().toString(), scope: WebScope.label(opts.sessionID) })
   // Deterministic well-known recon (Swagger/OpenAPI + robots + sitemap) — background, once. Catches
   // API docs the AI navigator deliberately does NOT tunnel to; feeds the collector + vuln pipeline.
-  void WellKnown.probe(opts.sessionID, opts.target).catch(() => {})
+  // Skipped in refresh mode: re-auth re-logs-in only, it does not re-recon.
+  if (!opts.refresh) void WellKnown.probe(opts.sessionID, opts.target).catch(() => {})
   const spawn = await import("@cyberstrike-io/hackbrowser/v2-spawn")
   // First run on a fresh machine (appliance, bare npm install) has no extension-capable browser.
   // Download Chrome for Testing into the CyberStrike-owned cache before spawning — no-op when one
@@ -121,6 +133,16 @@ export async function launchHackbrowser(opts: LauncherOptions): Promise<KickOffR
   // Esc / abort closes the browsers (same path as /hackbrowser-stop).
   if (opts.signal) opts.signal.addEventListener("abort", () => void stopHackbrowser(opts.sessionID))
 
+  if (opts.refresh) {
+    return {
+      sessionID: opts.sessionID,
+      started: true,
+      message:
+        `Re-auth browser opened at ${opts.target}. Log in again to refresh the expired session` +
+        ` (if a CAPTCHA / 2FA / SSO challenge appears, complete it yourself). Capturing only refreshes the` +
+        ` credential — the paused assessment resumes automatically; it does NOT restart. Use /hackbrowser-stop when done.`,
+    }
+  }
   const extra = (opts.credentials ?? []).length
   return {
     sessionID: opts.sessionID,
@@ -142,6 +164,7 @@ export function stopHackbrowser(sessionID: string): boolean {
   if (!run) return false
   const closed = SpawnedProfiles.closeAll(sessionID)
   v2Runs.delete(sessionID)
+  ReauthMode.end(sessionID) // clear refresh mode if this was a re-auth run (no-op otherwise)
   SessionPrompt.setRunModel(sessionID, undefined)
   log.info("stopHackbrowser: closed spawned browsers", { sessionID, closed })
   HackbrowserStatus.set(sessionID, {

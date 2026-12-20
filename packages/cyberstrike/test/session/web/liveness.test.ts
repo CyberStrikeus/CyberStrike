@@ -1,7 +1,7 @@
 import { describe, expect, test, afterAll } from "bun:test"
 import { Liveness } from "../../../src/session/web/liveness"
 import { WebCredential } from "../../../src/session/web/web-credential"
-import { ingestBrowserTransaction, livenessProbeFor, dropSession } from "../../../src/session/web/vortex-bridge"
+import { ingestBrowserTransaction, livenessProbeFor, loginRequestFor, dropSession } from "../../../src/session/web/vortex-bridge"
 import { Session } from "../../../src/session"
 import { Instance } from "../../../src/project/instance"
 import { tmpdir } from "../../fixture/fixture"
@@ -122,6 +122,36 @@ describe("Liveness — gate release on re-auth", () => {
       await new Promise((r) => setTimeout(r, 20)) // let the Database.effect-published event drain
       expect(Liveness.anyStale(sid)).toBe(false)
       expect(Liveness.stateOf(sid, id)).toBe("unknown")
+    })
+  })
+})
+
+describe("loginRequestFor — re-auth locator (#76 phase 2)", () => {
+  test("picks the login POST that set a cookie over ordinary authed traffic", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-get", method: "GET", url: `${base}/me`, host, identity: cred.id, response: { status: 200 } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-login", method: "POST", url: `${base}/api/login`, host, identity: cred.id, response: { status: 200, headers: { "set-cookie": "sid=abc; HttpOnly" } } })
+      const login = loginRequestFor(sid, cred.id)
+      expect(login?.url).toBe(`${base}/api/login`)
+      expect(login?.method).toBe("POST")
+      expect(login?.requestId).toBe("t-login")
+    })
+  })
+
+  test("falls back to a login-ish path even without an observed Set-Cookie", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-signin", method: "POST", url: `${base}/auth/signin`, host, identity: cred.id, response: { status: 302 } })
+      expect(loginRequestFor(sid, cred.id)?.requestId).toBe("t-signin")
+    })
+  })
+
+  test("returns undefined when the corpus shows no login request for the identity", async () => {
+    await withSession(async (sid) => {
+      const cred = WebCredential.add({ sessionID: sid, label: "admin", headers: { Cookie: "sid=abc" } })
+      ingestBrowserTransaction({ sessionID: sid, requestID: "t-data", method: "GET", url: `${base}/api/data`, host, identity: cred.id, response: { status: 200 } })
+      expect(loginRequestFor(sid, cred.id)).toBeUndefined()
     })
   })
 })
