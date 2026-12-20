@@ -15,6 +15,8 @@ import { NamedError } from "@cyberstrike-io/util/error"
 import z from "zod/v4"
 import { Instance } from "../project/instance"
 import path from "node:path"
+import { mkdir } from "node:fs/promises"
+import { Global } from "../global"
 import { Installation } from "../installation"
 import { Filesystem } from "../util/filesystem"
 import { withTimeout } from "@/util/timeout"
@@ -500,7 +502,12 @@ export namespace MCP {
 
     if (mcp.type === "local") {
       const [cmd, ...args] = mcp.command
-      const cwd = Instance.directory
+      // Spawn from an app-owned empty directory, not the project. npx/npm exec reads the cwd's
+      // node_modules tree before running an already-cached binary, which costs ~10s per connect in
+      // any project with a sizeable node_modules. An empty cwd has no tree to read. The project dir
+      // is still exposed via CYBERSTRIKE_PROJECT_DIR for any server that needs it.
+      const cwd = mcp.cwd ?? path.join(Global.Path.data, "mcp-cwd")
+      await mkdir(cwd, { recursive: true }).catch(() => {})
       const transport = new StdioClientTransport({
         stderr: "pipe",
         command: cmd,
@@ -508,6 +515,7 @@ export namespace MCP {
         cwd,
         env: {
           ...process.env,
+          CYBERSTRIKE_PROJECT_DIR: Instance.directory,
           ...(cmd === "cyberstrike" ? { BUN_BE_BUN: "1" } : {}),
           ...mcp.environment,
         },
