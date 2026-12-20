@@ -33,6 +33,7 @@ Test for authentication bypass, session management flaws, JWT vulnerabilities, p
 - **http_replay_raw** - Byte-exact send for malformed tokens, smuggling, or edge cases http_replay would normalize.
 - **authn_test** - Native JWT attack engine: analyse → forge (alg:none, RS256→HS256, weak-secret crack, role/ID escalation) → probe acceptance in ONE call. Always prefer this over any script-based approach.
 - **web_update_credential** - Manually update a credential's auth headers.
+- **web_session_status** - Report session validity. If your AUTHENTICATED requests start failing (401 / redirect to login), call `web_session_status(working: false)` immediately — do NOT keep testing a dead session; it triggers a re-check and, if expired, pauses dispatch and starts re-auth. Call `working: true` when you finish and your authed requests were succeeding.
 
 ### Session invalidation on re-auth (CWE-613)
 

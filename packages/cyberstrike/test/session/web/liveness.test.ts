@@ -157,6 +157,37 @@ describe("loginRequestFor — re-auth locator (#76 phase 2)", () => {
   })
 })
 
+describe("Liveness.report — explicit subagent feedback (#76)", () => {
+  test("working:true marks the credential live and clears suspicion (synchronous)", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      Liveness.report(sid, id, true)
+      expect(Liveness.stateOf(sid, id)).toBe("live")
+      expect(Liveness.anyStale(sid)).toBe(false)
+    })
+  })
+
+  test("working:false runs the confirmation probe immediately — stale when the session is dead", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = false
+      Liveness.report(sid, id, false) // fires confirm()
+      await new Promise((r) => setTimeout(r, 60)) // let the probe resolve
+      expect(Liveness.isStale(sid, id)).toBe(true)
+    })
+  })
+
+  test("working:false does NOT gate when the probe still passes (false report is de-noised)", async () => {
+    await withSession(async (sid) => {
+      const id = authedProbe(sid)
+      srv.alive = true // session actually fine
+      Liveness.report(sid, id, false)
+      await new Promise((r) => setTimeout(r, 60))
+      expect(Liveness.anyStale(sid)).toBe(false)
+    })
+  })
+})
+
 describe("Liveness — active heartbeat (#76 phase 3)", () => {
   test("detects expiry proactively on a due credential (no passive 401 needed)", async () => {
     await withSession(async (sid) => {
