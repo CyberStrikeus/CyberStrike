@@ -6,6 +6,8 @@ import { TriageRunner } from "./triage"
 import { EscalationRunner } from "./escalation"
 import { Liveness } from "@/session/web/liveness"
 import { ReauthMode } from "@/session/web/reauth"
+import { WebCredential } from "@/session/web/web-credential"
+import { SessionInvalidation } from "@/session/web/session-invalidation"
 import { loginRequestFor } from "@/session/web/vortex-bridge"
 import { launchHackbrowser } from "@/tool/hackbrowser-launcher"
 import { HBLog } from "@/session/web/hblog"
@@ -31,6 +33,9 @@ function ensureReauthAutopilot(): void {
     if (e.properties.state !== "stale") return
     const sessionID = e.properties.sessionID
     const credentialID = e.properties.credentialID
+    // Never renew a SUPERSEDED credential. The session-invalidation detector probes expired credentials
+    // (which can flip them to "stale"); that must not trigger a re-auth of an already-replaced session.
+    if (WebCredential.getById(credentialID)?.status === "expired") return
     // Only auto-open for a session that actually ran a hackbrowser (there's a browser context to
     // refresh). Absent in unit tests / synthetic staleness → never spawns a real browser there.
     if (!HackbrowserStatus.get(sessionID)) return
@@ -55,6 +60,13 @@ function ensureReauthAutopilot(): void {
     log.info("stale credential — auto-opening refresh browser for re-login", { sessionID, credentialID, target })
     void launchHackbrowser({ target, sessionID, credentials: [credentialID], refresh: true }).catch((err) =>
       HBLog.record(sessionID, "server", "auto-reauth-failed", { credentialID, err: String(err) }),
+    )
+  })
+  // Broken session invalidation (#76 / CWE-613): once a renewal captures a fresh session, re-check the
+  // now-expired credential — if its OLD session is still accepted, the app didn't invalidate it → finding.
+  Bus.subscribe(ReauthMode.Event.Renewed, (e) => {
+    void SessionInvalidation.check(e.properties.sessionID, e.properties.expired).catch((err) =>
+      log.warn("session-invalidation check failed", { sessionID: e.properties.sessionID, err: String(err) }),
     )
   })
 }
