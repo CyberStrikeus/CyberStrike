@@ -17,7 +17,7 @@ import { parseXmlToObject } from "./xml"
 import { extractInlineArgPaths } from "./graphql-inline"
 
 export interface OperationInfo {
-  protocol: "graphql" | "jsonrpc"
+  protocol: "graphql" | "jsonrpc" | "nextjs-action"
   operation: string // human label, e.g. "mutation:deleteUser", "user.delete"
   opKeyHash: string // 16-char dedup discriminator (values stripped)
 }
@@ -477,8 +477,24 @@ export function extractOperation(input: {
   bodyContentType?: string
   body?: string
   query?: string // raw URL query string (without leading '?')
+  path?: string // canonical path, used to scope header-dispatched operations
+  nextAction?: string // value of the `next-action` request header (Next.js Server Actions)
 }): OperationInfo | undefined {
   const ct = input.bodyContentType ?? ""
+
+  // Next.js Server Actions: POST to the page URL with the action id in the
+  // `next-action` header and an RSC payload as the body. Header-dispatched like
+  // GraphQL/JSON-RPC, so the header id is the endpoint identity and the body is
+  // transport state (it varies per call) and must stay out of the key.
+  if (input.nextAction) {
+    const id = input.nextAction.trim()
+    if (!id) return undefined
+    return {
+      protocol: "nextjs-action",
+      operation: `next-action:${id.slice(0, 8)}`,
+      opKeyHash: sha16("nextjs-action<|>" + (input.path ?? "") + "<|>" + id),
+    }
+  }
 
   // GraphQL-over-GET: the query lives in the URL, not the body. (queryKeyHash
   // keys on param names only, so without this `?query=A` and `?query=B` would
