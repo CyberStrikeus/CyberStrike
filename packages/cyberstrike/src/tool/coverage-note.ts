@@ -2,7 +2,38 @@ import z from "zod"
 import { Tool } from "./tool"
 import { CoverageNote } from "../session/coverage-note"
 import { Session } from "../session"
+import { Todo } from "../session/todo"
 import { WebInspect } from "../session/web/web-inspect"
+import { resolveProvider } from "@/cloud/provider-registry"
+
+// The set of web WSTG specialist agent names — the hypothesis gate applies only to them (other domains'
+// specialists keep their own flow). Cached; the web provider registers these.
+let webAgents: Promise<Set<string>> | undefined
+function webSpecialists(): Promise<Set<string>> {
+  if (!webAgents)
+    webAgents = resolveProvider("web").then((p) => new Set(Object.values(p?.specialistClasses?.() ?? {})))
+  return webAgents
+}
+
+// Code-enforced hypothesis loop (#87). A specialist may not close a cell with a coverage note until it has
+// actually worked an explicit hypothesis todo list — pure + testable. Returns a refusal message, or
+// undefined to allow. No todos = the hypothesis loop was skipped; open todos = untested hypotheses.
+export function hypothesisGate(todos: { status: string }[]): string | undefined {
+  if (todos.length === 0)
+    return (
+      "Refused: write your hypotheses for this endpoint as a todo list (todowrite) and work them BEFORE " +
+      "recording coverage. The todo list is your tested-hypothesis checklist — a coverage note with no worked " +
+      "hypotheses is a false record. Create one todo per thing you will test, work each, then record coverage."
+    )
+  const open = todos.filter((t) => t.status === "pending" || t.status === "in_progress").length
+  if (open > 0)
+    return (
+      `Refused: ${open} todo(s) are still open — untested hypotheses. Work each one (or cancel it with a reason) ` +
+      "and mark it completed, then re-check whether your tests revealed any NEW in-class hypotheses to add. " +
+      "Record coverage only once every todo is resolved."
+    )
+  return undefined
+}
 
 export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
   description:
@@ -49,6 +80,16 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
     request_id: z.string().optional().describe("Optional: the request/target id you were testing, for traceability."),
   }),
   async execute(params, ctx) {
+    // Hypothesis gate: web specialists must work a todo list of hypotheses before closing a cell.
+    if ((await webSpecialists()).has(ctx.agent)) {
+      const refusal = hypothesisGate(Todo.get(ctx.sessionID))
+      if (refusal)
+        return {
+          title: "record_coverage_note — refused",
+          output: refusal,
+          metadata: { asset: params.asset, class: params.class, scope: params.scope, id: "" },
+        }
+    }
     const rec = CoverageNote.record({
       sessionID: Session.root(ctx.sessionID),
       asset: params.asset,
