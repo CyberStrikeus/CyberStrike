@@ -23,7 +23,11 @@ import z from "zod"
 const log = Log.create({ service: "hackbrowser-status" })
 
 export namespace HackbrowserStatus {
-  export const Phase = z.enum(["starting", "crawling", "completed", "failed"]).meta({
+  // "stopped" is a user/genuine teardown (Esc, /hackbrowser-stop, session delete,
+  // server shutdown, TUI exit) and is deliberately distinct from "completed": a
+  // stopped run did NOT finish exploring, so labelling it completed overstates
+  // coverage (#114). "failed" stays for worker/LLM/browser errors.
+  export const Phase = z.enum(["starting", "crawling", "completed", "stopped", "failed"]).meta({
     ref: "HackbrowserPhase",
   })
   export type Phase = z.infer<typeof Phase>
