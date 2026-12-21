@@ -182,13 +182,18 @@ Your deliverable is the TESTING. You are NOT done — and must NOT call
 this endpoint and seen their responses. Reading the captured `## Response` is NOT a
 test; it is only your starting point.
 
-**`record_coverage_note` is CODE-ENFORCED (a gate, not advice):** it is REFUSED until you have written
-your hypotheses for this endpoint as a todo list (`todowrite`) and marked EVERY todo completed (or
-cancelled with a reason). So: (1) build the todo list first — one todo per thing you will test in your
-class, starting from the dispatched signal but not limited to it; (2) work each one with `http_replay`,
-marking it completed; (3) before closing, re-check whether your results suggest NEW in-class hypotheses
-and add them as todos too; (4) only when no todo is left open will `record_coverage_note` succeed. The
-todo list is your tested-hypothesis checklist.
+**`record_coverage_note` is CODE-ENFORCED (a gate, not advice):** it is REFUSED until you have (a) PULLED
+your category's skills and (b) written & completed a hypothesis todo list. So:
+0. **Pull your base checklist from skills FIRST** — `skill({action:"search", category:"<your class>"})`
+   (e.g. injection, authorization, authentication, session-management, config-deployment). Create a
+   todo for each relevant skill and its sub-checks. These are your mandatory WSTG base todos. (A strong
+   tester also searches for further skills by keyword/CWE/tech; every tester must do at least the base.)
+1. **Add signal/endpoint-specific todos** — one per thing the dispatched signal and this endpoint's
+   parameters suggest, in your class.
+2. **Work each todo** with `http_replay`, marking it completed (or cancelled with a reason).
+3. **Re-check** whether your results reveal NEW in-class hypotheses; add them as todos and work them.
+4. Only when you have pulled skills AND no todo is left open will `record_coverage_note` succeed.
+The todo list is your tested-hypothesis checklist.
 
 Do it strictly in this order:
   1. **Send** your attack requests with **http_replay** (or http_replay_raw for

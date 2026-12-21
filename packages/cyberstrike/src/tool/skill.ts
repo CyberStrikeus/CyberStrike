@@ -8,6 +8,7 @@ import { SkillIndex } from "../skill/index-engine"
 import { SkillContext } from "../skill/context"
 import { KillChain } from "../skill/killchain"
 import { PermissionNext } from "../permission/next"
+import { SkillUse } from "../session/web/skill-use"
 import { Agent } from "../agent/agent"
 
 const accessibleCache = new Map<string, Skill.Info[]>()
@@ -57,6 +58,9 @@ export const SkillTool = Tool.define("skill", async (ctx) => {
     parameters,
     async execute(params: z.infer<typeof parameters>, ctx) {
       await SkillIndex.ensureBuilt()
+      // Mark that the agent pulled skills (#87) — search/load/chain/suggest all engage its methodology.
+      // The hypothesis gate requires this before a WSTG specialist can close a cell.
+      if (params.action !== "unload" && params.action !== "list") SkillUse.note(ctx.sessionID)
 
       const agentKey = ctx.agent ?? ""
       if (!accessibleCache.has(agentKey)) {

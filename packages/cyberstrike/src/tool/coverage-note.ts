@@ -3,6 +3,7 @@ import { Tool } from "./tool"
 import { CoverageNote } from "../session/coverage-note"
 import { Session } from "../session"
 import { Todo } from "../session/todo"
+import { SkillUse } from "../session/web/skill-use"
 import { WebInspect } from "../session/web/web-inspect"
 import { resolveProvider } from "@/cloud/provider-registry"
 
@@ -16,9 +17,16 @@ function webSpecialists(): Promise<Set<string>> {
 }
 
 // Code-enforced hypothesis loop (#87). A specialist may not close a cell with a coverage note until it has
-// actually worked an explicit hypothesis todo list — pure + testable. Returns a refusal message, or
-// undefined to allow. No todos = the hypothesis loop was skipped; open todos = untested hypotheses.
-export function hypothesisGate(todos: { status: string }[]): string | undefined {
+// (1) PULLED its category's skills (search/load) to build its base checklist, and (2) actually worked an
+// explicit hypothesis todo list. Pure + testable. Returns a refusal message, or undefined to allow.
+export function hypothesisGate(todos: { status: string }[], pulledSkills: boolean): string | undefined {
+  if (!pulledSkills)
+    return (
+      "Refused: FIRST pull your category's skills — `skill search --category <your class>` (e.g. injection, " +
+      "authorization, authentication, session-management, config-deployment) — and create a todo from each " +
+      "relevant skill and its sub-checks. That is your base WSTG checklist. Strong testers also search for " +
+      "further skills; every tester must do at least this before recording coverage."
+    )
   if (todos.length === 0)
     return (
       "Refused: write your hypotheses for this endpoint as a todo list (todowrite) and work them BEFORE " +
@@ -82,7 +90,7 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
   async execute(params, ctx) {
     // Hypothesis gate: web specialists must work a todo list of hypotheses before closing a cell.
     if ((await webSpecialists()).has(ctx.agent)) {
-      const refusal = hypothesisGate(Todo.get(ctx.sessionID))
+      const refusal = hypothesisGate(Todo.get(ctx.sessionID), SkillUse.has(ctx.sessionID))
       if (refusal)
         return {
           title: "record_coverage_note — refused",
