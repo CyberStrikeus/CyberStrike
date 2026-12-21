@@ -105,7 +105,8 @@ export namespace WebScope {
     "stripe.com",
     // CDN / infra
     "cloudflare.com", "cloudfront.net", "googleapis.com", "gstatic.com",
-    "unpkg.com", "jsdelivr.net",
+    "unpkg.com", "jsdelivr.net", "alocdn.com", "akamaized.net", "akamai.net",
+    "fastly.net", "cdn77.org", "stackpathcdn.com", "bunnycdn.com", "b-cdn.net",
     // social
     "facebook.com", "twitter.com", "linkedin.com", "doubleclick.net",
     // feature flags / experimentation

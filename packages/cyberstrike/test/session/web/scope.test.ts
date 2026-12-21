@@ -12,6 +12,31 @@ describe("WebScope.registrable", () => {
   })
 })
 
+describe("WebScope.expand — third-party CDNs are denied, the customer's other domains are not", () => {
+  test("a denylisted CDN is NOT auto-expanded into scope", () => {
+    WebScope.ensure("s", "https://app.example.com/")
+    // the in-scope page loads an asset from a denylisted CDN — it must NOT pull that CDN into scope.
+    expect(WebScope.expand("s", "cdn.alocdn.com")).toBe(false)
+    expect(WebScope.allowed("s", "https://alocdn.com/WEB-INF/")).toBe(false)
+  })
+
+  test("the customer's OWN other domain still auto-expands (not denied)", () => {
+    WebScope.ensure("s", "https://app.example.com/")
+    expect(WebScope.expand("s", "api.example-staging.net")).toBe(true) // different registrable, still theirs
+    expect(WebScope.allowed("s", "https://api.example-staging.net/v1")).toBe(true)
+  })
+
+  test("the denylist gates AUTO-EXPAND only — a denylisted domain given as EXPLICIT scope is testable", () => {
+    // Testing cloudflare.com itself (it is the engagement target): the denylist must NOT block it.
+    WebScope.ensure("s", "https://cloudflare.com/")
+    expect(WebScope.allowed("s", "https://cloudflare.com/x")).toBe(true)
+    expect(WebScope.allowed("s", "https://dash.cloudflare.com/x")).toBe(true) // subdomain
+    // Same via an explicit pattern (another denylisted domain as a declared target).
+    WebScope.ensure("s2", "https://app.example.com/", ["*.facebook.com"])
+    expect(WebScope.allowed("s2", "https://graph.facebook.com/me")).toBe(true)
+  })
+})
+
 describe("WebScope.allowed", () => {
   test("same domain + subdomains in scope; external + non-http out", () => {
     WebScope.ensure("s", "http://demo.example.com/login.jsp")
