@@ -60,6 +60,7 @@ import { HackbrowserTool } from "./hackbrowser"
 import { WebReauthTool } from "./web-reauth"
 import { WebSessionStatusTool } from "./web-session-status"
 import { AddIntelTool } from "./intel"
+import { GetIntelTool } from "./get-intel"
 import { CloudRecordAssetTool } from "./cloud-record-asset"
 import { CloudRecordEdgeTool } from "./cloud-record-edge"
 import { CloudRecordExposureTool } from "./cloud-record-exposure"
@@ -237,6 +238,7 @@ export namespace ToolRegistry {
       WebSessionStatusTool,
       // Methodology Engine Tools — intelligence, coverage, chain detection
       AddIntelTool,
+      GetIntelTool,
       CloudRecordAssetTool,
       CloudRecordEdgeTool,
       CloudRecordExposureTool,

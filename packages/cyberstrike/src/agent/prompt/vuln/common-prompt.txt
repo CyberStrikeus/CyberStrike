@@ -64,6 +64,7 @@ Response processing rules:
 All vulnerability testing agents have access to:
 - **web_get_session_context** - Your endpoint's context. The `recent` block already contains the objects/functions for THIS endpoint WITH their schema and observed ID values (your IDOR/mass-assignment substrate) — you normally do NOT need to fetch anything. The `catalog` lists the NAMES of everything else discovered app-wide.
 - **web_get_detail** - Pull FULL detail (schema + cross-credential observed values) for a `catalog` entry by name — use for cross-endpoint IDOR (another object's IDs) or a deeper look. Not needed for your own endpoint (already in `recent`).
+- **get_intel** - PULL what other agents already recorded (`add_intel`) on this engagement — discovered endpoints, credentials, parameters, technologies, and hints left for your class. Call it at the START (filter by `asset` for this endpoint/host, or `target_class` = your class for hints routed to you) so you build on prior work instead of rediscovering it. Record your own discoveries with `add_intel` so the next agent can pull them.
 - **web_get_vulnerabilities** - Filter/search vulnerabilities by severity or status
 - **report_vulnerability** - Report a confirmed finding. It is ALWAYS recorded — never skip a real one. If similar findings already exist, the tool lists them and asks you to triage.
 - **triage_vulnerability** - After a report flags similar findings: mark yours `triaged` (distinct, verified) or `duplicate` + `duplicate_of` (same as an existing one). Use `rejected` for false positives.

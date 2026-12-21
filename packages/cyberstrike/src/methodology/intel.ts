@@ -232,6 +232,19 @@ export namespace Intel {
     return get(sessionID).filter((e) => e.asset.toLowerCase().trim() === normalized)
   }
 
+  // Agent-facing pull (#88): read intel other agents recorded, optionally narrowed to this endpoint's
+  // asset, to hints routed to a specialist class (the `target:<class>` tag add_intel sets), or to a type.
+  // Pure + testable; the get_intel tool wraps it.
+  export function query(
+    sessionID: string,
+    filter: { asset?: string; targetClass?: string; type?: string } = {},
+  ): Entry[] {
+    let entries = filter.asset ? getByAsset(sessionID, filter.asset) : get(sessionID)
+    if (filter.targetClass) entries = entries.filter((e) => e.tags.includes(`target:${filter.targetClass}`))
+    if (filter.type) entries = entries.filter((e) => e.type === filter.type)
+    return entries
+  }
+
   function findDuplicate(sessionID: string, title: string, asset: string): Entry | undefined {
     const normalized = title.toLowerCase().trim()
     const normalizedAsset = asset.toLowerCase().trim()
