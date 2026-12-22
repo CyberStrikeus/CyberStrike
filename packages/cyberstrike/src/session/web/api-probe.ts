@@ -190,19 +190,26 @@ export namespace ApiProbe {
 
     // ── Access-control comparison (evidence-based) ────────────────────────────
     // Requires a captured, authenticated baseline + a real request row to anchor the retest.
+    // GATED on the authed baseline being a DATA response (isJsonOk — JSON/binary, not an HTML/text
+    // page): active access-control probing only makes sense for a resource that serves data. A public
+    // marketing/HTML page (or an SPA catch-all shell) returns 2xx to everyone, so an auth-strip or
+    // cross-identity 2xx there is meaningless — it was the dominant unauth_access false positive
+    // (e.g. a Framer page on /industries/fintech returning identical 200 HTML authed and anon). The
+    // observational "authenticated endpoint also reachable anonymously" case is Vortex AccessMatcher's
+    // job; here we only actively probe data endpoints, and each inner hit must itself be DATA.
     if (input.accessControl && input.keyHash && input.credentialId) {
       try {
         const baseRes = await input.send(base, input.origin)
-        if (is2xx(baseRes.response?.status)) {
-          // unauth: the same request without auth → 2xx = broken access control.
+        if (isJsonOk(baseRes.response)) {
+          // unauth: the same request without auth → still real DATA = broken access control.
           const { out: stripped, removed } = stripAuth(base)
           if (removed) {
             const r = await input.send(stripped, input.origin)
-            if (is2xx(r.response?.status)) {
+            if (isJsonOk(r.response)) {
               WebInspect.flag({ sessionID: input.sessionID, keyHash: input.keyHash, type: "signal", value: "unauth_access:access-control", priority: "high" })
             }
           }
-          // cross-identity: replay as every OTHER identity that has auth for this host → 2xx = a
+          // cross-identity: replay as every OTHER identity that has auth for this host → real DATA = a
           // cross-tenant/BFLA lead. Flag the offending credential (routes to authz + idor).
           for (const cred of WebCredential.get(input.sessionID)) {
             if (input.signal?.aborted) break
@@ -212,7 +219,7 @@ export namespace ApiProbe {
             let msg = stripAuth(base).out
             for (const [name, value] of Object.entries(auth)) msg = Mutate.setHeader(msg, name, value)
             const r = await input.send(msg, input.origin)
-            if (is2xx(r.response?.status)) {
+            if (isJsonOk(r.response)) {
               WebInspect.flag({ sessionID: input.sessionID, keyHash: input.keyHash, type: "credential", value: cred.id, priority: "high" })
             }
           }
