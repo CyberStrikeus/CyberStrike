@@ -13,7 +13,9 @@ chains_with: [wstg-config-deploy, wstg-authorization, wstg-input-validation]
 # Microsoft IIS / ASP.NET Testing
 
 ## When this applies
-The target (or a specific host/path) is served by Microsoft IIS. Confirm from any of:
+You determine this yourself by inspecting the captured traffic (`web_get_session_context` /
+`vortex_query` over the index) — nothing is pushed to you. The target (or a specific host/path) is
+served by Microsoft IIS when the observed responses show any of:
 - `Server: Microsoft-IIS/10.0` (or /8.5, /7.5, /6.0) response header.
 - `X-Powered-By: ASP.NET`, `X-AspNet-Version: 4.0.30319`, `X-AspNetMvc-Version: 5.2`.
 - Extensions/handlers in captured traffic: `.aspx`, `.asmx`, `.ashx`, `.axd`, `.svc`.
@@ -46,7 +48,7 @@ IIS keeps DOS 8.3 short names; a differential between an existing vs non-existin
 - Drive it with the dedicated tool: `infra-security iis_tilde_enum` (handles the charset walk + confirmation).
 - Manual confirmation via `http_replay`:
   - baseline: `GET /` → note status.
-  - probe: `GET /a*~1*/.aspx` vs `GET /zzzzz*~1*/.aspx` — a status/length delta between a plausible and an implausible prefix is the signal.
+  - probe: `GET /a*~1*/.aspx` vs `GET /zzzzz*~1*/.aspx` — a status/length delta between a plausible and an implausible prefix is the tell (a short name exists).
 - Found short names → feed back as new paths to fetch/test (they often reveal `/admin~1`, `/backup~1.zip`, `/web~1.con` → web.config).
 
 ## 3. web.config & server-side source disclosure
