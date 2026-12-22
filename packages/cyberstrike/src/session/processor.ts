@@ -5,6 +5,7 @@ import { Session } from "."
 import { Agent } from "@/agent/agent"
 import { Snapshot } from "@/snapshot"
 import { SessionSummary } from "./summary"
+import { UsageLog } from "@/stats/usage-log"
 import { Bus } from "@/bus"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
@@ -328,6 +329,18 @@ export namespace SessionProcessor {
                     messageID: input.assistantMessage.id,
                     sessionID: input.assistantMessage.sessionID,
                     type: "step-finish",
+                    tokens: usage.tokens,
+                    cost: usage.cost,
+                  })
+                  // Durable per-step usage record (survives session deletion) — the source of truth
+                  // for per-agent cost post-mortems. Fire-and-forget; logs the STEP delta (usage.*),
+                  // not the message's cumulative cost, so summing the log never double-counts.
+                  void UsageLog.record({
+                    ts: Date.now(),
+                    sessionID: input.assistantMessage.sessionID,
+                    agent: input.assistantMessage.agent,
+                    providerID: input.assistantMessage.providerID,
+                    modelID: input.assistantMessage.modelID,
                     tokens: usage.tokens,
                     cost: usage.cost,
                   })

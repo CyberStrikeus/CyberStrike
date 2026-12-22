@@ -6,6 +6,17 @@ import { Database } from "../../storage/db"
 import { SessionTable } from "../../session/session.sql"
 import { Project } from "../../project/project"
 import { Instance } from "../../project/instance"
+import { UsageLog } from "../../stats/usage-log"
+
+interface AgentUsage {
+  messages: number
+  tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
+  cost: number
+}
+
+function emptyAgentUsage(): AgentUsage {
+  return { messages: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 }
+}
 
 interface SessionStats {
   totalSessions: number
@@ -21,6 +32,7 @@ interface SessionStats {
     }
   }
   toolUsage: Record<string, number>
+  agentUsage: Record<string, AgentUsage>
   modelUsage: Record<
     string,
     {
@@ -66,9 +78,17 @@ export const StatsCommand = cmd({
         describe: "filter by project (default: all projects, empty string: current project)",
         type: "string",
       })
+      .option("log", {
+        describe: "read the durable usage log (per-agent cost/tokens, INCLUDING deleted sessions)",
+        type: "boolean",
+      })
   },
   handler: async (args) => {
     await bootstrap(process.cwd(), async () => {
+      if (args.log) {
+        await displayLogStats()
+        return
+      }
       const stats = await aggregateSessionStats(args.days, args.project)
 
       let modelLimit: number | undefined
@@ -137,6 +157,7 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
       },
     },
     toolUsage: {},
+    agentUsage: {},
     modelUsage: {},
     dateRange: {
       earliest: Date.now(),
@@ -172,6 +193,7 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
       let sessionCost = 0
       let sessionTokens = { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }
       let sessionToolUsage: Record<string, number> = {}
+      let sessionAgentUsage: Record<string, AgentUsage> = {}
       let sessionModelUsage: Record<
         string,
         {
@@ -203,6 +225,11 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
           sessionModelUsage[modelKey].messages++
           sessionModelUsage[modelKey].cost += message.info.cost || 0
 
+          const agentKey = message.info.agent || "(unknown)"
+          if (!sessionAgentUsage[agentKey]) sessionAgentUsage[agentKey] = emptyAgentUsage()
+          sessionAgentUsage[agentKey].messages++
+          sessionAgentUsage[agentKey].cost += message.info.cost || 0
+
           if (message.info.tokens) {
             sessionTokens.input += message.info.tokens.input || 0
             sessionTokens.output += message.info.tokens.output || 0
@@ -215,6 +242,12 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
               (message.info.tokens.output || 0) + (message.info.tokens.reasoning || 0)
             sessionModelUsage[modelKey].tokens.cache.read += message.info.tokens.cache?.read || 0
             sessionModelUsage[modelKey].tokens.cache.write += message.info.tokens.cache?.write || 0
+
+            sessionAgentUsage[agentKey].tokens.input += message.info.tokens.input || 0
+            sessionAgentUsage[agentKey].tokens.output += message.info.tokens.output || 0
+            sessionAgentUsage[agentKey].tokens.reasoning += message.info.tokens.reasoning || 0
+            sessionAgentUsage[agentKey].tokens.cache.read += message.info.tokens.cache?.read || 0
+            sessionAgentUsage[agentKey].tokens.cache.write += message.info.tokens.cache?.write || 0
           }
         }
 
@@ -236,6 +269,7 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
           sessionTokens.cache.read +
           sessionTokens.cache.write,
         sessionToolUsage,
+        sessionAgentUsage,
         sessionModelUsage,
         earliestTime: cutoffTime > 0 ? session.time.updated : session.time.created,
         latestTime: session.time.updated,
@@ -259,6 +293,18 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
 
       for (const [tool, count] of Object.entries(result.sessionToolUsage)) {
         stats.toolUsage[tool] = (stats.toolUsage[tool] || 0) + count
+      }
+
+      for (const [agent, usage] of Object.entries(result.sessionAgentUsage)) {
+        if (!stats.agentUsage[agent]) stats.agentUsage[agent] = emptyAgentUsage()
+        const a = stats.agentUsage[agent]
+        a.messages += usage.messages
+        a.cost += usage.cost
+        a.tokens.input += usage.tokens.input
+        a.tokens.output += usage.tokens.output
+        a.tokens.reasoning += usage.tokens.reasoning
+        a.tokens.cache.read += usage.tokens.cache.read
+        a.tokens.cache.write += usage.tokens.cache.write
       }
 
       for (const [model, usage] of Object.entries(result.sessionModelUsage)) {
@@ -345,6 +391,26 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
   console.log("└────────────────────────────────────────────────────────┘")
   console.log()
 
+  // Agent Usage section — which agent (root cyberstrike vs each WSTG specialist) burned what.
+  if (Object.keys(stats.agentUsage).length > 0) {
+    const sortedAgents = Object.entries(stats.agentUsage).sort(([, a], [, b]) => b.cost - a.cost)
+    console.log("┌────────────────────────────────────────────────────────┐")
+    console.log("│                      AGENT USAGE                       │")
+    console.log("├────────────────────────────────────────────────────────┤")
+    for (const [agent, usage] of sortedAgents) {
+      console.log(`│ ${agent.padEnd(54)} │`)
+      console.log(renderRow("  Cost", `$${usage.cost.toFixed(2)}`))
+      console.log(renderRow("  Messages", usage.messages.toLocaleString()))
+      console.log(renderRow("  Input", formatNumber(usage.tokens.input)))
+      console.log(renderRow("  Output", formatNumber(usage.tokens.output)))
+      console.log(renderRow("  Cache Read", formatNumber(usage.tokens.cache.read)))
+      console.log("├────────────────────────────────────────────────────────┤")
+    }
+    process.stdout.write("\x1B[1A")
+    console.log("└────────────────────────────────────────────────────────┘")
+    console.log()
+  }
+
   // Model Usage section
   if (modelLimit !== undefined && Object.keys(stats.modelUsage).length > 0) {
     const sortedModels = Object.entries(stats.modelUsage).sort(([, a], [, b]) => b.messages - a.messages)
@@ -398,6 +464,52 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
     console.log("└────────────────────────────────────────────────────────┘")
   }
   console.log()
+}
+
+// `stats --log`: aggregate the durable usage log by agent. Unlike the session-based view, this
+// survives session deletion — the record we keep precisely so a cost post-mortem is possible after
+// the sessions that caused it are gone.
+async function displayLogStats() {
+  const entries = await UsageLog.read()
+  if (entries.length === 0) {
+    console.log(`No usage log yet at ${UsageLog.path_()}`)
+    console.log("(It fills as sessions run from this build onward.)")
+    return
+  }
+  const byAgent: Record<string, AgentUsage> = {}
+  let totalCost = 0
+  for (const e of entries) {
+    const key = e.agent || "(unknown)"
+    if (!byAgent[key]) byAgent[key] = emptyAgentUsage()
+    const a = byAgent[key]
+    a.messages++
+    a.cost += e.cost || 0
+    a.tokens.input += e.tokens?.input || 0
+    a.tokens.output += e.tokens?.output || 0
+    a.tokens.cache.read += e.tokens?.cache?.read || 0
+    a.tokens.cache.write += e.tokens?.cache?.write || 0
+    totalCost += e.cost || 0
+  }
+  console.log("┌────────────────────────────────────────────────────────┐")
+  console.log("│              USAGE LOG — PER AGENT (durable)           │")
+  console.log("├────────────────────────────────────────────────────────┤")
+  const w = 56
+  const row = (l: string, v: string) => `│${l}${" ".repeat(Math.max(0, w - 1 - l.length - v.length))}${v} │`
+  console.log(row("  Total Cost (all logged)", `$${totalCost.toFixed(2)}`))
+  console.log(row("  Steps logged", entries.length.toLocaleString()))
+  console.log("├────────────────────────────────────────────────────────┤")
+  for (const [agent, u] of Object.entries(byAgent).sort(([, a], [, b]) => b.cost - a.cost)) {
+    console.log(`│ ${agent.padEnd(54)} │`)
+    console.log(row("  Cost", `$${u.cost.toFixed(2)}`))
+    console.log(row("  Steps", u.messages.toLocaleString()))
+    console.log(row("  Input", formatNumber(u.tokens.input)))
+    console.log(row("  Output", formatNumber(u.tokens.output)))
+    console.log(row("  Cache Read", formatNumber(u.tokens.cache.read)))
+    console.log("├────────────────────────────────────────────────────────┤")
+  }
+  process.stdout.write("\x1B[1A")
+  console.log("└────────────────────────────────────────────────────────┘")
+  console.log(`\nLog: ${UsageLog.path_()}`)
 }
 
 function formatNumber(num: number): string {
