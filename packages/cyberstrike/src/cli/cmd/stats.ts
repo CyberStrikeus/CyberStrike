@@ -9,13 +9,21 @@ import { Instance } from "../../project/instance"
 import { UsageLog } from "../../stats/usage-log"
 
 interface AgentUsage {
-  messages: number
+  dispatches: number // how many times this agent was dispatched (= distinct sessions it ran in)
+  messages: number // assistant turns
+  requests: number // model step-finishes (actual API calls)
   tokens: { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
   cost: number
 }
 
 function emptyAgentUsage(): AgentUsage {
-  return { messages: 0, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } }, cost: 0 }
+  return {
+    dispatches: 0,
+    messages: 0,
+    requests: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    cost: 0,
+  }
 }
 
 interface SessionStats {
@@ -228,6 +236,7 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
           const agentKey = message.info.agent || "(unknown)"
           if (!sessionAgentUsage[agentKey]) sessionAgentUsage[agentKey] = emptyAgentUsage()
           sessionAgentUsage[agentKey].messages++
+          sessionAgentUsage[agentKey].requests += message.parts.filter((p) => p.type === "step-finish").length
           sessionAgentUsage[agentKey].cost += message.info.cost || 0
 
           if (message.info.tokens) {
@@ -298,7 +307,9 @@ export async function aggregateSessionStats(days?: number, projectFilter?: strin
       for (const [agent, usage] of Object.entries(result.sessionAgentUsage)) {
         if (!stats.agentUsage[agent]) stats.agentUsage[agent] = emptyAgentUsage()
         const a = stats.agentUsage[agent]
+        a.dispatches += 1 // this session is one dispatch of this agent
         a.messages += usage.messages
+        a.requests += usage.requests
         a.cost += usage.cost
         a.tokens.input += usage.tokens.input
         a.tokens.output += usage.tokens.output
@@ -393,17 +404,23 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
 
   // Agent Usage section — which agent (root cyberstrike vs each WSTG specialist) burned what.
   if (Object.keys(stats.agentUsage).length > 0) {
-    const sortedAgents = Object.entries(stats.agentUsage).sort(([, a], [, b]) => b.cost - a.cost)
+    const agentTotalTok = (u: AgentUsage) =>
+      u.tokens.input + u.tokens.output + u.tokens.reasoning + u.tokens.cache.read + u.tokens.cache.write
+    const sortedAgents = Object.entries(stats.agentUsage).sort(([, a], [, b]) => agentTotalTok(b) - agentTotalTok(a))
     console.log("┌────────────────────────────────────────────────────────┐")
     console.log("│                      AGENT USAGE                       │")
     console.log("├────────────────────────────────────────────────────────┤")
     for (const [agent, usage] of sortedAgents) {
+      const totalTok =
+        usage.tokens.input + usage.tokens.output + usage.tokens.reasoning + usage.tokens.cache.read + usage.tokens.cache.write
       console.log(`│ ${agent.padEnd(54)} │`)
-      console.log(renderRow("  Cost", `$${usage.cost.toFixed(2)}`))
-      console.log(renderRow("  Messages", usage.messages.toLocaleString()))
-      console.log(renderRow("  Input", formatNumber(usage.tokens.input)))
-      console.log(renderRow("  Output", formatNumber(usage.tokens.output)))
+      console.log(renderRow("  Dispatches", usage.dispatches.toLocaleString()))
+      console.log(renderRow("  Requests", usage.requests.toLocaleString()))
+      console.log(renderRow("  Input tokens", formatNumber(usage.tokens.input)))
+      console.log(renderRow("  Output tokens", formatNumber(usage.tokens.output)))
       console.log(renderRow("  Cache Read", formatNumber(usage.tokens.cache.read)))
+      console.log(renderRow("  Total tokens", formatNumber(totalTok)))
+      console.log(renderRow("  Cost", `$${usage.cost.toFixed(2)}`))
       console.log("├────────────────────────────────────────────────────────┤")
     }
     process.stdout.write("\x1B[1A")
@@ -477,12 +494,15 @@ async function displayLogStats() {
     return
   }
   const byAgent: Record<string, AgentUsage> = {}
+  const sessionsPerAgent: Record<string, Set<string>> = {}
   let totalCost = 0
   for (const e of entries) {
     const key = e.agent || "(unknown)"
     if (!byAgent[key]) byAgent[key] = emptyAgentUsage()
+    if (!sessionsPerAgent[key]) sessionsPerAgent[key] = new Set()
+    if (e.sessionID) sessionsPerAgent[key].add(e.sessionID)
     const a = byAgent[key]
-    a.messages++
+    a.requests++ // one log line = one model step = one request
     a.cost += e.cost || 0
     a.tokens.input += e.tokens?.input || 0
     a.tokens.output += e.tokens?.output || 0
@@ -490,21 +510,26 @@ async function displayLogStats() {
     a.tokens.cache.write += e.tokens?.cache?.write || 0
     totalCost += e.cost || 0
   }
+  for (const [agent, set] of Object.entries(sessionsPerAgent)) byAgent[agent].dispatches = set.size
   console.log("┌────────────────────────────────────────────────────────┐")
   console.log("│              USAGE LOG — PER AGENT (durable)           │")
   console.log("├────────────────────────────────────────────────────────┤")
   const w = 56
   const row = (l: string, v: string) => `│${l}${" ".repeat(Math.max(0, w - 1 - l.length - v.length))}${v} │`
+  console.log(row("  Steps logged (total)", entries.length.toLocaleString()))
   console.log(row("  Total Cost (all logged)", `$${totalCost.toFixed(2)}`))
-  console.log(row("  Steps logged", entries.length.toLocaleString()))
+  // sort by total tokens (counts matter more than cost)
+  const tot = (u: AgentUsage) => u.tokens.input + u.tokens.output + u.tokens.cache.read + u.tokens.cache.write
   console.log("├────────────────────────────────────────────────────────┤")
-  for (const [agent, u] of Object.entries(byAgent).sort(([, a], [, b]) => b.cost - a.cost)) {
+  for (const [agent, u] of Object.entries(byAgent).sort(([, a], [, b]) => tot(b) - tot(a))) {
     console.log(`│ ${agent.padEnd(54)} │`)
-    console.log(row("  Cost", `$${u.cost.toFixed(2)}`))
-    console.log(row("  Steps", u.messages.toLocaleString()))
-    console.log(row("  Input", formatNumber(u.tokens.input)))
-    console.log(row("  Output", formatNumber(u.tokens.output)))
+    console.log(row("  Dispatches", u.dispatches.toLocaleString()))
+    console.log(row("  Requests", u.requests.toLocaleString()))
+    console.log(row("  Input tokens", formatNumber(u.tokens.input)))
+    console.log(row("  Output tokens", formatNumber(u.tokens.output)))
     console.log(row("  Cache Read", formatNumber(u.tokens.cache.read)))
+    console.log(row("  Total tokens", formatNumber(tot(u))))
+    console.log(row("  Cost", `$${u.cost.toFixed(2)}`))
     console.log("├────────────────────────────────────────────────────────┤")
   }
   process.stdout.write("\x1B[1A")
