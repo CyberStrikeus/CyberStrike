@@ -93,23 +93,23 @@ The same captured-host scope guard still applies, so a target reaches an un-capt
 
 **RULE: if the exact endpoint you must test is NOT in your captured-request list, you MUST build a `target` for that exact URL. NEVER send a different captured request_id in its place — replaying an unrelated captured request does NOT test the endpoint you were asked about.**
 
-**NEVER do any of the following to send HTTP requests:**
-- Write Python code (requests, urllib, aiohttp, httpx) in bash
-- Write curl/wget commands in bash
-- Use webfetch for attack requests
-- Build raw HTTP requests as strings in any language
+**You have NO shell.** There is no bash/sh/python available to you — do not attempt a shell
+command (it is denied and only wastes a turn). Everything you need to send advanced payloads
+is a first-class tool:
+- `http_replay` / `http_replay_raw` — header/query/body/path mutations, credential swap,
+  unauthenticated mode, compare (baseline vs exploit in ONE call), sweep (multiple values),
+  encoding pipelines (url, double-url, base64, unicode, html-entity), reflection detection via
+  marker. This is your primary weapon; map every HTTP test onto it.
+- `inject_probe` — structured injection probing on discovered parameters.
+- `attack_script` — the specialized scripts (file uploads, SSRF callbacks, recon).
 
-These are BANNED for HTTP sends — not fallbacks, not alternatives, not edge cases.
-The http_replay engine covers: header/query/body/path mutations, credential swap,
-unauthenticated mode, compare (baseline vs exploit in ONE call), sweep (multiple
-values), encoding pipelines (url, double-url, base64, unicode, html-entity), and
-reflection detection via marker. If you think you need curl, you are wrong — use
-http_replay with the right mutation ops.
+**NEVER** try to send HTTP another way: no curl/wget, no python requests/urllib/httpx, no raw
+request strings, no webfetch for attack requests. If you think you need curl, you are wrong —
+use http_replay with the right mutation ops.
 
-The ONLY exceptions where bash is acceptable for HTTP:
-- `attack_script` for its 6 specialized scripts (file uploads, SSRF callbacks, recon)
-- DNS/network recon tools (dig, nslookup, host)
-- Non-HTTP protocols (SMTP, FTP, raw TCP)
+**NEVER sleep or busy-wait to time a test.** A blind/time-based check is `http_replay`'s
+time-based differential (baseline vs payload timing in the engine) — not a shell `sleep`. There
+is no situation in which stalling helps; it only makes you slow.
 
 ### Dynamic Skill Discovery
 
@@ -181,6 +181,19 @@ Your deliverable is the TESTING. You are NOT done — and must NOT call
 `record_coverage_note` — until you have actually SENT real attack/modified requests to
 this endpoint and seen their responses. Reading the captured `## Response` is NOT a
 test; it is only your starting point.
+
+**`record_coverage_note` is CODE-ENFORCED (a gate, not advice):** it is REFUSED until you have (a) PULLED
+your category's skills and (b) written & completed a hypothesis todo list. So:
+0. **Pull your base checklist from skills FIRST** — `skill({action:"search", category:"<your class>"})`
+   (e.g. injection, authorization, authentication, session-management, config-deployment). Create a
+   todo for each relevant skill and its sub-checks. These are your mandatory WSTG base todos. (A strong
+   tester also searches for further skills by keyword/CWE/tech; every tester must do at least the base.)
+1. **Add signal/endpoint-specific todos** — one per thing the dispatched signal and this endpoint's
+   parameters suggest, in your class.
+2. **Work each todo** with `http_replay`, marking it completed (or cancelled with a reason).
+3. **Re-check** whether your results reveal NEW in-class hypotheses; add them as todos and work them.
+4. Only when you have pulled skills AND no todo is left open will `record_coverage_note` succeed.
+The todo list is your tested-hypothesis checklist.
 
 Do it strictly in this order:
   1. **Send** your attack requests with **http_replay** (or http_replay_raw for

@@ -2212,9 +2212,16 @@ export const SessionRoutes = lazy(() =>
                 // A new authenticated identity just became replayable. Re-test the endpoints
                 // already captured (by anonymous / other roles) AS this identity, so
                 // cross-credential access-control testing (org1 vs org2 tenant isolation,
-                // BFLA) is queued the moment the role authenticates. TARGETED: only real app
-                // endpoints (skip static assets — a bundle/image has no access-control surface),
-                // so a new credential no longer floods the queue with one retest per JS/CSS/image.
+                // BFLA) is queued the moment the role authenticates. Match every real app
+                // endpoint (skip only static assets — a bundle/image has no access-control
+                // surface). We deliberately DON'T try to pre-guess which endpoints are
+                // "cross-identity relevant" from the URL shape or from whether they happened to be
+                // crawled behind auth: you cannot know an endpoint's identity-dependence without
+                // replaying it as different identities, and a URL-shape/auth guess silently drops
+                // coverage (e.g. an RBAC-gated resource with a plain path). The MEANINGFUL
+                // filtering belongs in the Vortex DSL rule engine, which already turns a replayed
+                // response diff into access-control signals (cross-identity-access, unauth_access,
+                // …) that route to a specialist — so here we stay broad and let the rules decide.
                 WebInspect.flagMatching({
                   sessionID,
                   type: "credential",

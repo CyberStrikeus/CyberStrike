@@ -122,6 +122,7 @@ export class InspectionQueue {
             priority,
             evidence: addValue({}, evidence.type, evidence.value).map,
             examined_evidence: null,
+            leads: leadMap({}, evidence),
             time_created: now,
             time_updated: now,
           })
@@ -144,11 +145,14 @@ export class InspectionQueue {
       // time concurrently). New evidence on an in-flight item is recorded; if it warrants a re-look the
       // reclaim/complete path re-opens it.
       if (row.status === "pending" || row.status === "dispatched") {
-        if (!merged.added && bumpPriority(row.priority, priority) === row.priority) return false
+        const prevLeads = parseLeads(row.leads)
+        const mergedLeads = leadMap(prevLeads, evidence)
+        if (!merged.added && bumpPriority(row.priority, priority) === row.priority && mergedLeads === prevLeads) return false
         db.update(InspectionQueueTable)
           .set({
             evidence: merged.map,
             priority: bumpPriority(row.priority, priority),
+            leads: mergedLeads,
             time_updated: now,
           })
           .where(eq(InspectionQueueTable.id, row.id))
@@ -253,7 +257,7 @@ export class InspectionQueue {
   evidenceFor(targetKey: string): Evidence[] {
     const row = Database.use((db) =>
       db
-        .select({ evidence: InspectionQueueTable.evidence })
+        .select({ evidence: InspectionQueueTable.evidence, leads: InspectionQueueTable.leads })
         .from(InspectionQueueTable)
         .where(
           and(
@@ -266,9 +270,10 @@ export class InspectionQueue {
     )
     if (!row) return []
     const evMap = parseMap(row.evidence)
+    const leads = parseLeads(row.leads)
     const out: Evidence[] = []
     for (const [type, values] of Object.entries(evMap)) {
-      for (const value of values) out.push({ type, value, priority: "medium" })
+      for (const value of values) out.push({ type, value, priority: "medium", requestId: leads[value]?.requestId, detail: leads[value]?.detail })
     }
     return out
   }
@@ -456,6 +461,20 @@ export namespace InspectionQueue {
 function parseMap(raw: unknown): EvidenceMap {
   if (!raw || typeof raw !== "object") return {}
   return raw as EvidenceMap
+}
+
+// Lead detail (improvements ②③): per evidence value, the request that triggered it + a short snippet.
+// Parallel to the evidence map; never part of dedup/examined. Set-if-absent keeps the first (triggering)
+// request/snippet so the dispatch anchors the specialist to the originating transaction.
+type LeadMap = Record<string, { requestId?: string; detail?: string }>
+function parseLeads(raw: unknown): LeadMap {
+  if (!raw || typeof raw !== "object") return {}
+  return raw as LeadMap
+}
+function leadMap(map: LeadMap, ev: Evidence): LeadMap {
+  if (!ev.requestId && !ev.detail) return map
+  if (map[ev.value]) return map
+  return { ...map, [ev.value]: { requestId: ev.requestId, detail: ev.detail } }
 }
 
 function addValue(

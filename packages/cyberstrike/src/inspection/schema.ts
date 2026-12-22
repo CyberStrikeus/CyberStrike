@@ -17,6 +17,10 @@ export const InspectionQueueTable = sqliteTable(
     priority: text().notNull(), // "high" | "medium" | "low"
     evidence: text({ mode: "json" }).$type<Record<string, string[]>>(),
     examined_evidence: text({ mode: "json" }).$type<Record<string, string[]>>(),
+    // Per-evidence-value lead detail (improvements ②③): { [evidence value]: { requestId?, detail? } }.
+    // Parallel to `evidence`; never part of dedup/examined — purely enriches the dispatch prompt so the
+    // specialist starts from the flagged request instead of re-discovering it.
+    leads: text({ mode: "json" }).$type<Record<string, { requestId?: string; detail?: string }>>(),
     ...Timestamps,
   },
   (table) => [

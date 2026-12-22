@@ -2,7 +2,46 @@ import z from "zod"
 import { Tool } from "./tool"
 import { CoverageNote } from "../session/coverage-note"
 import { Session } from "../session"
+import { Todo } from "../session/todo"
+import { SkillUse } from "../session/web/skill-use"
 import { WebInspect } from "../session/web/web-inspect"
+import { resolveProvider } from "@/cloud/provider-registry"
+
+// The set of web WSTG specialist agent names — the hypothesis gate applies only to them (other domains'
+// specialists keep their own flow). Cached; the web provider registers these.
+let webAgents: Promise<Set<string>> | undefined
+function webSpecialists(): Promise<Set<string>> {
+  if (!webAgents)
+    webAgents = resolveProvider("web").then((p) => new Set(Object.values(p?.specialistClasses?.() ?? {})))
+  return webAgents
+}
+
+// Code-enforced hypothesis loop (#87). A specialist may not close a cell with a coverage note until it has
+// (1) PULLED its category's skills (search/load) to build its base checklist, and (2) actually worked an
+// explicit hypothesis todo list. Pure + testable. Returns a refusal message, or undefined to allow.
+export function hypothesisGate(todos: { status: string }[], pulledSkills: boolean): string | undefined {
+  if (!pulledSkills)
+    return (
+      "Refused: FIRST pull your category's skills — `skill search --category <your class>` (e.g. injection, " +
+      "authorization, authentication, session-management, config-deployment) — and create a todo from each " +
+      "relevant skill and its sub-checks. That is your base WSTG checklist. Strong testers also search for " +
+      "further skills; every tester must do at least this before recording coverage."
+    )
+  if (todos.length === 0)
+    return (
+      "Refused: write your hypotheses for this endpoint as a todo list (todowrite) and work them BEFORE " +
+      "recording coverage. The todo list is your tested-hypothesis checklist — a coverage note with no worked " +
+      "hypotheses is a false record. Create one todo per thing you will test, work each, then record coverage."
+    )
+  const open = todos.filter((t) => t.status === "pending" || t.status === "in_progress").length
+  if (open > 0)
+    return (
+      `Refused: ${open} todo(s) are still open — untested hypotheses. Work each one (or cancel it with a reason) ` +
+      "and mark it completed, then re-check whether your tests revealed any NEW in-class hypotheses to add. " +
+      "Record coverage only once every todo is resolved."
+    )
+  return undefined
+}
 
 export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
   description:
@@ -49,6 +88,16 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
     request_id: z.string().optional().describe("Optional: the request/target id you were testing, for traceability."),
   }),
   async execute(params, ctx) {
+    // Hypothesis gate: web specialists must work a todo list of hypotheses before closing a cell.
+    if ((await webSpecialists()).has(ctx.agent)) {
+      const refusal = hypothesisGate(Todo.get(ctx.sessionID), SkillUse.has(ctx.sessionID))
+      if (refusal)
+        return {
+          title: "record_coverage_note — refused",
+          output: refusal,
+          metadata: { asset: params.asset, class: params.class, scope: params.scope, id: "" },
+        }
+    }
     const rec = CoverageNote.record({
       sessionID: Session.root(ctx.sessionID),
       asset: params.asset,
