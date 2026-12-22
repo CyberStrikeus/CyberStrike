@@ -73,6 +73,20 @@ export namespace WebInspect {
     if (isStaticAsset(e)) return false
     return e.path.includes("{") || UUID_OR_NUM_SEG.test(e.path) || e.hasQuery || e.hasBody || /\/api(?:\/|$)/i.test(e.path)
   }
+  const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"])
+  // Worth re-testing as a NEWLY-authenticated identity (cross-tenant isolation, BFLA, vertical
+  // privesc). The discriminator is EVIDENCE, not a URL-shape guess: the endpoint was itself reached
+  // BEHIND AUTHENTICATION (a credential rode the captured request — so an RBAC-gated resource like an
+  // authenticated /blog admin reads/writes qualifies, however plain its path), OR it references an
+  // object (API / {id} / UUID / query / body), OR it mutates state. What this skips is only a page that
+  // was fetched ANONYMOUSLY, read-only, with no object — a public /blog or /pricing: it returns the
+  // same bytes for every identity, so swapping credentials proves nothing. (A page that is public but
+  // SHOULD be gated is a *different* bug — unauthenticated access — raised by the unauth_access detector,
+  // not by this cross-identity retest.) Erring toward INCLUDE: any auth-touched endpoint is retested.
+  export function isCrossIdentityRelevant(e: EndpointMeta): boolean {
+    if (isStaticAsset(e)) return false
+    return e.authenticated || isObjectReferencing(e) || STATE_CHANGING.has(e.method.toUpperCase())
+  }
 
   // ── endpoint metadata lookup (one representative request row per key_hash) ─────────
   function metaFor(sessionID: string, keyHash: string): EndpointMeta {

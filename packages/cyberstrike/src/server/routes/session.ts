@@ -2213,18 +2213,19 @@ export const SessionRoutes = lazy(() =>
                 // already captured (by anonymous / other roles) AS this identity, so
                 // cross-credential access-control testing (org1 vs org2 tenant isolation,
                 // BFLA) is queued the moment the role authenticates. TARGETED to the real
-                // access-control surface — object-referencing endpoints (API paths, {id}/UUID
-                // segments, query/body), NOT every non-static page: a new credential must not
-                // spawn an authz specialist on each static marketing page (/blog, /pricing, /why
-                // — a HEAD on a public HTML shell has nothing to test cross-identity). Those
-                // speculative runs were pure wasted wall-clock; the real IDOR/BOLA/BFLA surface
-                // in a modern SPA is the API calls, which isObjectReferencing matches.
+                // cross-identity surface (isCrossIdentityRelevant): an endpoint reached BEHIND
+                // AUTH (so an RBAC-gated resource qualifies however plain its path), OR that
+                // references an object, OR that mutates state. A new credential must NOT spawn an
+                // authz specialist on an anonymous, read-only public page (/blog, /pricing) — it
+                // returns the same bytes for every identity, so a credential swap proves nothing,
+                // and these speculative runs were pure wasted wall-clock. (A public page that
+                // SHOULD be gated is caught separately by the unauth_access detector.)
                 WebInspect.flagMatching({
                   sessionID,
                   type: "credential",
                   value: credentialID,
                   priority: "high",
-                  match: WebInspect.isObjectReferencing,
+                  match: WebInspect.isCrossIdentityRelevant,
                 })
 
                 // Credential→role bridge: extract JWT roles and link deterministically
