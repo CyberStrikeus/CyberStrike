@@ -51,14 +51,9 @@ describe("WebProvider", () => {
     for (const s of specialists) expect(s.prependRequestContext).toBe(true)
   })
 
-  test("input-validation agent has destructive-SQL deny rules", () => {
+  test("input-validation agent has no shell (bash fully denied)", () => {
     const iv = new WebProvider().agentSpecs().find((s) => s.name === "wstg-input-validation")!
-    const bash = iv.permissions.bash
-    expect(typeof bash).toBe("object")
-    if (typeof bash === "object") {
-      expect(bash["*DROP TABLE*"]).toBe("deny")
-      expect(bash["*xp_cmdshell*"]).toBe("deny")
-    }
+    expect(iv.permissions.bash).toBe("deny")
   })
 
   test("input-validation agent has inject_probe permission", () => {
@@ -80,17 +75,13 @@ describe("WebProvider", () => {
     expect(llm.permissions.llmhook).toBe("allow")
   })
 
-  test("all vuln agents deny webfetch and external HTTP tools", () => {
+  test("all vuln agents deny webfetch, external HTTP tools, and the shell", () => {
     const specialists = new WebProvider().agentSpecs().filter((s) => s.role === "specialist")
     for (const s of specialists) {
       expect(s.permissions.webfetch).toBe("deny")
       expect(s.permissions["*"]).toBe("deny")
-      const bash = s.permissions.bash
-      expect(typeof bash).toBe("object")
-      if (typeof bash === "object") {
-        expect(bash["*curl *"]).toBe("deny")
-        expect(bash["*wget *"]).toBe("deny")
-      }
+      // No shell at all — payloads go through http_replay / inject_probe / attack_script, never bash.
+      expect(s.permissions.bash).toBe("deny")
     }
   })
 

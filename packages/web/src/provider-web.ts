@@ -67,40 +67,12 @@ import DESC_ESCALATION_HUNTER from "./prompts/hunter/escalation-hunter/descripti
 
 const VULN_BASE_PERMISSIONS: Record<string, PermissionRule> = {
   "*": "deny",
-  bash: {
-    "*": "allow",
-    "*curl *": "deny",
-    "*curl.exe*": "deny",
-    "*wget *": "deny",
-    "*python*requests*": "deny",
-    "*python*urllib*": "deny",
-    "*python*aiohttp*": "deny",
-    "*python*httpx*": "deny",
-    "*python3*requests*": "deny",
-    "*python3*urllib*": "deny",
-    "*python3*aiohttp*": "deny",
-    "*python3*httpx*": "deny",
-    "*import requests*": "deny",
-    "*from requests *": "deny",
-    "*import urllib*": "deny",
-    "*import aiohttp*": "deny",
-    "*import httpx*": "deny",
-    "*bun -e*": "deny",
-    "*bun --eval*": "deny",
-    "*node -e*": "deny",
-    "*node --eval*": "deny",
-    "*deno eval*": "deny",
-    "*deno run *": "deny",
-    "* nc *": "deny",
-    "nc *": "deny",
-    "*ncat *": "deny",
-    "*socat *": "deny",
-    "*telnet *": "deny",
-    "*base64*| python*": "deny",
-    "*base64*| python3*": "deny",
-    "*base64*| bun*": "deny",
-    "*base64*| node*": "deny",
-  },
+  // Web WSTG specialists have NO shell. Everything they need to send advanced payloads is a
+  // first-class tool — http_replay / http_replay_raw (mutations, encoding pipelines, compare/sweep),
+  // inject_probe, vortex_*, attack_script. A general bash only let them improvise OFF-methodology:
+  // `sleep 120` (2-min stalls → the "slow specialist" symptom) and ad-hoc `python` token decoding,
+  // neither of which the old HTTP-pattern denylist caught. Deny it outright.
+  bash: "deny",
   webfetch: "deny",
   web_get_session_context: "allow",
   web_get_detail: "allow",
@@ -207,35 +179,6 @@ function focusSet(): Set<string> | null {
 
 function vulnPrompt(prompt: string): string {
   return `${PROMPT_VULN_COMMON}\n\n---\n\n${PROMPT_HYPOTHESIS_PHASE}\n\n---\n\n${prompt}`
-}
-
-const INJECTION_DENY_RULES: Record<string, PermissionRule> = {
-  bash: {
-    "*DROP TABLE*": "deny",
-    "*drop table*": "deny",
-    "*DROP DATABASE*": "deny",
-    "*drop database*": "deny",
-    "*DROP SCHEMA*": "deny",
-    "*drop schema*": "deny",
-    "*TRUNCATE TABLE*": "deny",
-    "*truncate table*": "deny",
-    "*INTO OUTFILE*": "deny",
-    "*into outfile*": "deny",
-    "*INTO DUMPFILE*": "deny",
-    "*into dumpfile*": "deny",
-    "*xp_cmdshell*": "deny",
-    "*sp_OACreate*": "deny",
-    "*sys_exec*": "deny",
-    "*sys_eval*": "deny",
-    "*COPY * TO PROGRAM*": "deny",
-    "*copy * to program*": "deny",
-    "*--os-shell*": "deny",
-    "*--os-cmd*": "deny",
-    "*--os-pwn*": "deny",
-    "*--file-write*": "deny",
-    "*--reg-add*": "deny",
-    "*--reg-del*": "deny",
-  },
 }
 
 const VORTEX_READ_PERMISSIONS: Record<string, PermissionRule> = {
@@ -368,7 +311,6 @@ function buildSpecDefs(): SpecDef[] {
         vortex_inject_points: "allow",
         vortex_probe: "allow",
         inject_probe: "allow",
-        ...INJECTION_DENY_RULES,
       }),
     },
 
