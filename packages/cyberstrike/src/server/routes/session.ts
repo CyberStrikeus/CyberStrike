@@ -2212,15 +2212,19 @@ export const SessionRoutes = lazy(() =>
                 // A new authenticated identity just became replayable. Re-test the endpoints
                 // already captured (by anonymous / other roles) AS this identity, so
                 // cross-credential access-control testing (org1 vs org2 tenant isolation,
-                // BFLA) is queued the moment the role authenticates. TARGETED: only real app
-                // endpoints (skip static assets — a bundle/image has no access-control surface),
-                // so a new credential no longer floods the queue with one retest per JS/CSS/image.
+                // BFLA) is queued the moment the role authenticates. TARGETED to the real
+                // access-control surface — object-referencing endpoints (API paths, {id}/UUID
+                // segments, query/body), NOT every non-static page: a new credential must not
+                // spawn an authz specialist on each static marketing page (/blog, /pricing, /why
+                // — a HEAD on a public HTML shell has nothing to test cross-identity). Those
+                // speculative runs were pure wasted wall-clock; the real IDOR/BOLA/BFLA surface
+                // in a modern SPA is the API calls, which isObjectReferencing matches.
                 WebInspect.flagMatching({
                   sessionID,
                   type: "credential",
                   value: credentialID,
                   priority: "high",
-                  match: WebInspect.isAccessControlSurface,
+                  match: WebInspect.isObjectReferencing,
                 })
 
                 // Credential→role bridge: extract JWT roles and link deterministically
