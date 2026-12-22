@@ -483,6 +483,30 @@ export function displayStats(stats: SessionStats, toolLimit?: number, modelLimit
   console.log()
 }
 
+// Pure aggregation of durable-log entries by agent (testable): dispatches = distinct sessions the
+// agent ran in, requests = log lines (one per model step), tokens/cost summed.
+export function aggregateLog(entries: UsageLog.Entry[]): { byAgent: Record<string, AgentUsage>; totalCost: number } {
+  const byAgent: Record<string, AgentUsage> = {}
+  const sessionsPerAgent: Record<string, Set<string>> = {}
+  let totalCost = 0
+  for (const e of entries) {
+    const key = e.agent || "(unknown)"
+    if (!byAgent[key]) byAgent[key] = emptyAgentUsage()
+    if (!sessionsPerAgent[key]) sessionsPerAgent[key] = new Set()
+    if (e.sessionID) sessionsPerAgent[key].add(e.sessionID)
+    const a = byAgent[key]
+    a.requests++
+    a.cost += e.cost || 0
+    a.tokens.input += e.tokens?.input || 0
+    a.tokens.output += e.tokens?.output || 0
+    a.tokens.cache.read += e.tokens?.cache?.read || 0
+    a.tokens.cache.write += e.tokens?.cache?.write || 0
+    totalCost += e.cost || 0
+  }
+  for (const [agent, set] of Object.entries(sessionsPerAgent)) byAgent[agent].dispatches = set.size
+  return { byAgent, totalCost }
+}
+
 // `stats --log`: aggregate the durable usage log by agent. Unlike the session-based view, this
 // survives session deletion — the record we keep precisely so a cost post-mortem is possible after
 // the sessions that caused it are gone.
@@ -493,24 +517,7 @@ async function displayLogStats() {
     console.log("(It fills as sessions run from this build onward.)")
     return
   }
-  const byAgent: Record<string, AgentUsage> = {}
-  const sessionsPerAgent: Record<string, Set<string>> = {}
-  let totalCost = 0
-  for (const e of entries) {
-    const key = e.agent || "(unknown)"
-    if (!byAgent[key]) byAgent[key] = emptyAgentUsage()
-    if (!sessionsPerAgent[key]) sessionsPerAgent[key] = new Set()
-    if (e.sessionID) sessionsPerAgent[key].add(e.sessionID)
-    const a = byAgent[key]
-    a.requests++ // one log line = one model step = one request
-    a.cost += e.cost || 0
-    a.tokens.input += e.tokens?.input || 0
-    a.tokens.output += e.tokens?.output || 0
-    a.tokens.cache.read += e.tokens?.cache?.read || 0
-    a.tokens.cache.write += e.tokens?.cache?.write || 0
-    totalCost += e.cost || 0
-  }
-  for (const [agent, set] of Object.entries(sessionsPerAgent)) byAgent[agent].dispatches = set.size
+  const { byAgent, totalCost } = aggregateLog(entries)
   console.log("┌────────────────────────────────────────────────────────┐")
   console.log("│              USAGE LOG — PER AGENT (durable)           │")
   console.log("├────────────────────────────────────────────────────────┤")

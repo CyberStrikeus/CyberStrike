@@ -40,20 +40,24 @@ export namespace UsageLog {
     }
   }
 
+  // Parse raw JSONL into entries, tolerant of blank and torn/partial lines (pure — testable).
+  export function parse(raw: string): Entry[] {
+    const out: Entry[] = []
+    for (const line of raw.split("\n")) {
+      if (!line.trim()) continue
+      try {
+        out.push(JSON.parse(line) as Entry)
+      } catch {
+        // skip a torn/partial line
+      }
+    }
+    return out
+  }
+
   // Read the durable log back (for `stats --log`), tolerant of a partially-written trailing line.
   export async function read(): Promise<Entry[]> {
     try {
-      const raw = await readFile(file, "utf8")
-      const out: Entry[] = []
-      for (const line of raw.split("\n")) {
-        if (!line.trim()) continue
-        try {
-          out.push(JSON.parse(line) as Entry)
-        } catch {
-          // skip a torn/partial line
-        }
-      }
-      return out
+      return parse(await readFile(file, "utf8"))
     } catch {
       return []
     }
