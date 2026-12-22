@@ -20,6 +20,19 @@ describe("WebScope.expand — third-party CDNs are denied, the customer's other 
     expect(WebScope.allowed("s", "https://alocdn.com/WEB-INF/")).toBe(false)
   })
 
+  test("ad / tracking / marketing SaaS an in-scope page loads are NOT auto-expanded", () => {
+    WebScope.ensure("s", "https://app.example.com/")
+    // The registrable domains behind the hosts a real engagement's page pulled in (LiveIntent, ip-api,
+    // Reddit, Courier, HubSpot forms, RevenueHero, usbrowserspeed). None is the target — none expands.
+    for (const host of [
+      "rp.liadm.com", "idx.liadm.com", "pro.ip-api.com", "alb.reddit.com", "inbox.courier.com",
+      "forms-na2.hscollectedforms.net", "app.revenuehero.io", "a.usbrowserspeed.com", "analytics.google.com",
+    ]) {
+      expect(WebScope.expand("s", host)).toBe(false)
+      expect(WebScope.allowed("s", `https://${host}/x`)).toBe(false)
+    }
+  })
+
   test("the customer's OWN other domain still auto-expands (not denied)", () => {
     WebScope.ensure("s", "https://app.example.com/")
     expect(WebScope.expand("s", "api.example-staging.net")).toBe(true) // different registrable, still theirs

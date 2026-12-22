@@ -115,6 +115,20 @@ export namespace WebScope {
     "onetrust.com", "cookiebot.com", "recaptcha.net", "hcaptcha.com",
     // tag management
     "tealium.com",
+    // ads / identity graph / audience tracking (the app loads these; they are never the target)
+    "liadm.com", "liveintent.com", "reddit.com", "redditstatic.com", "redditmedia.com",
+    "ads-twitter.com", "licdn.com", "bing.com", "googlesyndication.com", "googleadservices.com",
+    "google.com", "usbrowserspeed.com", "ip-api.com", "pinterest.com", "tiktok.com",
+    "snapchat.com", "quantcast.com", "scorecardresearch.com", "adsrvr.org", "criteo.com",
+    "taboola.com", "outbrain.com",
+    // marketing / CRM / forms (HubSpot, Marketo, Pardot, Mailchimp, Klaviyo, …)
+    "hscollectedforms.net", "hsforms.com", "hs-scripts.com", "hs-analytics.net", "hubapi.com",
+    "hsforms.net", "marketo.net", "mktoresp.com", "pardot.com", "mailchimp.com", "list-manage.com",
+    "klaviyo.com", "revenuehero.io",
+    // notifications / realtime / in-app messaging widgets
+    "courier.com", "pusher.com", "pusherapp.com", "onesignal.com",
+    // site builders & their asset CDNs
+    "framerusercontent.com", "framer.com", "webflow.io", "wixstatic.com",
     // misc SaaS
     "mintlify.com",
   ])
