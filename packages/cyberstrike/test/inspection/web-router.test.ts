@@ -20,7 +20,7 @@ async function withInstance(fn: () => Promise<void>) {
 
 const router = new WebInspectionRouter()
 const target = (method: string, path: string): InspectionTarget => ({ key: "k1", label: path, meta: { method, path } })
-const ev = (type: string, value: string): Evidence => ({ type, value, priority: "high" })
+const ev = (type: string, value: string, lead?: { requestId?: string; detail?: string }): Evidence => ({ type, value, priority: "high", ...lead })
 
 describe("WebInspectionRouter.resolve — evidence → specialist routing", () => {
   test("a signal routes to its owning specialist (value encodes type:owner)", async () => {
@@ -83,15 +83,29 @@ describe("WebInspectionRouter.prompt", () => {
     expect(p).toContain("http_replay")
   })
 
-  test("a technology signal injects that stack's playbook test cases", () => {
+  test("a technology signal names the stack and injects its playbook test cases", () => {
     const p = router.prompt(target("GET", "/"), [ev("signal", "technology:config-deploy:spring-boot")], "wstg-config-deploy")
-    expect(p).toContain("stack-specific test cases")
+    expect(p).toContain("Detected stack: spring-boot")
+    expect(p).toContain("Stack-specific test cases")
     expect(p).toContain("Spring Boot")
     expect(p).toContain("/actuator/env")
   })
 
   test("a non-technology signal does NOT inject a playbook block", () => {
     const p = router.prompt(target("POST", "/api/flags"), [ev("signal", "sql_error:input-validation")], "wstg-input-validation")
-    expect(p).not.toContain("stack-specific test cases")
+    expect(p).not.toContain("Stack-specific test cases")
+  })
+
+  test("a signal renders its ruleId and the engine lead (request + snippet) — improvements ①②③", async () => {
+    await withInstance(async () => {
+      const p = router.prompt(
+        target("POST", "/api/flags"),
+        [ev("signal", "injection:input-validation:sql-error-signature", { requestId: "req_abc", detail: "500: You have an error in your SQL syntax" })],
+        "wstg-input-validation",
+      )
+      expect(p).toContain("`sql-error-signature`")
+      expect(p).toContain("req_abc")
+      expect(p).toContain("You have an error in your SQL syntax")
+    })
   })
 })

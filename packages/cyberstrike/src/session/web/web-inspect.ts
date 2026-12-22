@@ -146,9 +146,9 @@ export namespace WebInspect {
   }
 
   // ── write ─────────────────────────────────────────────────────────
-  export function flag(input: { sessionID: string; keyHash: string; type: FlagType; value: string; priority?: Priority }): boolean {
+  export function flag(input: { sessionID: string; keyHash: string; type: FlagType; value: string; priority?: Priority; requestId?: string; detail?: string }): boolean {
     const q = getWebInspection(input.sessionID).queue
-    const evidence: Evidence = { type: input.type, value: input.value, priority: input.priority ?? "medium" }
+    const evidence: Evidence = { type: input.type, value: input.value, priority: input.priority ?? "medium", requestId: input.requestId, detail: input.detail }
     return q.flag(targetOf(metaFor(input.sessionID, input.keyHash)), evidence)
   }
 

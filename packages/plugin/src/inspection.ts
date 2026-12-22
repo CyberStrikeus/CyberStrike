@@ -28,6 +28,12 @@ export interface Evidence {
    *  already-examined target. Web example: `object_value` — UUIDs churn constantly
    *  and the first IDOR pass already sweeps a representative set. */
   accumulateOnly?: boolean
+  /** The exact request that triggered this evidence (improvement ②), so the specialist starts from the
+   *  flagged transaction instead of re-discovering it. Carried alongside `value`, never part of dedup. */
+  requestId?: string
+  /** A short matched snippet from the engine (improvement ③) — what the detector actually saw. Carried
+   *  alongside `value`, never part of dedup. */
+  detail?: string
 }
 
 /** Session-level context the domain passes when creating its router. */

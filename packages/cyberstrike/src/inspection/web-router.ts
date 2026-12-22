@@ -69,39 +69,48 @@ export class WebInspectionRouter implements InspectionRouter {
     if (byType.object_value?.length) lines.push(`- Object values to try: ${byType.object_value.join(", ")}`)
 
     // Focus the brief on THIS specialist's OWN signals. Each signal was routed to its owner class
-    // (resolve), so the input-validation agent should not be handed the access-control signal etc. A
-    // signal value is `category:owner[:slug]`; keep those whose owner resolves to this agent. If the
-    // class→agent map isn't ready yet (prompt before resolve), fall back to showing all — never hide.
+    // (resolve), so the input-validation agent is not handed the access-control signal etc. A signal
+    // value is `category:owner[:ruleId|:slug]`, and each carries the request that fired it + a short
+    // matched snippet (improvements ①②③) so the brief anchors to the real finding, not a template.
+    // Keep those whose owner resolves to this agent. If the class→agent map isn't ready yet (prompt
+    // before resolve), fall back to showing all — never hide.
     const map = classMapValue
-    const parsed = (byType.signal ?? []).map((v) => {
-      const [category, owner] = v.split(":")
-      return { category, owner, raw: v }
+    const signals = evidence.filter((e) => e.type === "signal")
+    const parsed = signals.map((e) => {
+      const parts = e.value.split(":")
+      return { category: parts[0] ?? e.value, owner: parts[1], ruleId: parts[2], requestId: e.requestId, detail: e.detail, raw: e.value }
     })
     const own = map ? parsed.filter((s) => s.owner && map[s.owner] === agent) : parsed
     if (own.length) {
-      lines.push("", "## Your signals on this endpoint — work each one, then look for more", "")
+      lines.push("", "## Your signals on this endpoint — the engine already detected these; confirm each, then look for more", "")
       own.forEach((s, i) => {
         const dir = SignalPlaybook.directive(s.category)
-        lines.push(`${i + 1}. [${s.category}]${dir ? "" : ` ${s.raw}`}`)
+        const rule = s.ruleId && s.category !== "technology" ? ` \`${s.ruleId}\`` : ""
+        lines.push(`${i + 1}. [${s.category}]${rule}`)
+        if (s.detail) lines.push(`   → Engine lead${s.requestId ? ` (start from request \`${s.requestId}\`)` : ""}: "${s.detail}"`)
+        else if (s.requestId) lines.push(`   → Engine lead: start from the flagged request \`${s.requestId}\`.`)
         if (dir) lines.push(`   → ${dir}`)
-        lines.push("   → Create a todo for this, work it, then add_intel for what you find.")
+        lines.push("   → Create a todo for this signal, confirm it from the lead above, then add_intel for what you find.")
       })
       lines.push(
         "",
-        "After working every signal above: stay in YOUR domain and look at this endpoint again — generate ANY",
-        "further hypotheses it suggests (not only the signals), add them as todos, and work them. Re-check for",
-        "new hypotheses until none remain, then close the task. Other domains (misconfiguration, access-control,",
-        "…) are handled by their own dispatches — do not cross into them.",
+        "After confirming every signal above: stay in YOUR domain and reason about this endpoint and the",
+        "detected stack below — form ANY further hypotheses they suggest (not only the signals), add each as a",
+        "todo, and test it. Re-check for new hypotheses until none remain, then close the task. Other domains",
+        "(misconfiguration, access-control, …) are handled by their own dispatches — do not cross into them.",
       )
     }
 
-    const techSlugs = (byType.signal ?? [])
-      .filter((v) => v.startsWith("technology:"))
-      .map((v) => v.split(":")[2])
+    // The detected stack, surfaced to EVERY specialist (named, so payloads/checks are tailored to it) +
+    // the stack-specific TechPlaybook cases. Technology signals carry their stack slug as the 3rd segment.
+    const techSlugs = signals
+      .filter((e) => e.value.startsWith("technology:"))
+      .map((e) => e.value.split(":")[2])
       .filter((t): t is string => !!t)
-    const playbook = techSlugs.length ? TechPlaybook.render(techSlugs) : ""
-    if (playbook) {
-      lines.push("", "## Detected stack — run these stack-specific test cases:", playbook)
+    if (techSlugs.length) {
+      lines.push("", `## Detected stack: ${[...new Set(techSlugs)].join(", ")}`, "Tailor your payloads and test cases to this stack.")
+      const playbook = TechPlaybook.render(techSlugs)
+      if (playbook) lines.push("", "Stack-specific test cases:", playbook)
     }
 
     if ((agent.includes("input-validation") || agent.includes("injection")) && isInjectionSurface(target)) {

@@ -900,6 +900,14 @@ export function vortexScanProbeResponse(
 // signals per dedupKey). Priority-gated (shouldRoute): only medium+ with an owning class auto-spawn;
 // low/info + unmapped categories stay visible in the sidebar but never burn a specialist. Never
 // throws — a routing failure must never break the ingest or probe path.
+// A short, single-line matched snippet for the dispatch prompt (improvement ③) — the detector's own
+// evidence, else its title. Capped so it anchors the specialist without bloating the prompt.
+function snippet(text: string | undefined): string | undefined {
+  if (!text) return undefined
+  const t = text.replace(/\s+/g, " ").trim()
+  return t.length > 160 ? t.slice(0, 157) + "..." : t
+}
+
 function bridgeSignals(sessionID: string, store: TrafficStore, signals: Signal[]): number {
   let routed = 0
   for (const s of signals) {
@@ -916,8 +924,8 @@ function bridgeSignals(sessionID: string, store: TrafficStore, signals: Signal[]
       const value =
         s.category === "technology"
           ? `${s.category}:${owner}:${s.ruleId.replace(/^tech-/, "")}`
-          : `${s.category}:${owner}`
-      WebInspect.flag({ sessionID, keyHash, type: "signal", value, priority: signalPriority(severity) })
+          : `${s.category}:${owner}:${s.ruleId}`
+      WebInspect.flag({ sessionID, keyHash, type: "signal", value, priority: signalPriority(severity), requestId: s.transactionId, detail: snippet(s.evidence ?? s.title) })
       routed++
     } catch (e) {
       log.debug("vortex signal bridge failed (ignored)", { ruleId: s.ruleId, err: String(e) })
@@ -942,9 +950,9 @@ export function routeAllSignals(sessionID: string): { flagged: number; total: nu
       continue
     }
     const value =
-      s.category === "technology" ? `${s.category}:${owner}:${s.ruleId.replace(/^tech-/, "")}` : `${s.category}:${owner}`
+      s.category === "technology" ? `${s.category}:${owner}:${s.ruleId.replace(/^tech-/, "")}` : `${s.category}:${owner}:${s.ruleId}`
     try {
-      if (WebInspect.flag({ sessionID, keyHash: s.keyHash, type: "signal", value, priority: signalPriority(s.severity as VortexSeverity) }))
+      if (WebInspect.flag({ sessionID, keyHash: s.keyHash, type: "signal", value, priority: signalPriority(s.severity as VortexSeverity), requestId: s.requestId, detail: snippet(s.evidence ?? s.title) }))
         flagged++
     } catch (e) {
       log.debug("manual signal route failed (ignored)", { ruleId: s.ruleId, err: String(e) })
