@@ -2212,20 +2212,22 @@ export const SessionRoutes = lazy(() =>
                 // A new authenticated identity just became replayable. Re-test the endpoints
                 // already captured (by anonymous / other roles) AS this identity, so
                 // cross-credential access-control testing (org1 vs org2 tenant isolation,
-                // BFLA) is queued the moment the role authenticates. TARGETED to the real
-                // cross-identity surface (isCrossIdentityRelevant): an endpoint reached BEHIND
-                // AUTH (so an RBAC-gated resource qualifies however plain its path), OR that
-                // references an object, OR that mutates state. A new credential must NOT spawn an
-                // authz specialist on an anonymous, read-only public page (/blog, /pricing) — it
-                // returns the same bytes for every identity, so a credential swap proves nothing,
-                // and these speculative runs were pure wasted wall-clock. (A public page that
-                // SHOULD be gated is caught separately by the unauth_access detector.)
+                // BFLA) is queued the moment the role authenticates. Match every real app
+                // endpoint (skip only static assets — a bundle/image has no access-control
+                // surface). We deliberately DON'T try to pre-guess which endpoints are
+                // "cross-identity relevant" from the URL shape or from whether they happened to be
+                // crawled behind auth: you cannot know an endpoint's identity-dependence without
+                // replaying it as different identities, and a URL-shape/auth guess silently drops
+                // coverage (e.g. an RBAC-gated resource with a plain path). The MEANINGFUL
+                // filtering belongs in the Vortex DSL rule engine, which already turns a replayed
+                // response diff into access-control signals (cross-identity-access, unauth_access,
+                // …) that route to a specialist — so here we stay broad and let the rules decide.
                 WebInspect.flagMatching({
                   sessionID,
                   type: "credential",
                   value: credentialID,
                   priority: "high",
-                  match: WebInspect.isCrossIdentityRelevant,
+                  match: WebInspect.isAccessControlSurface,
                 })
 
                 // Credential→role bridge: extract JWT roles and link deterministically
