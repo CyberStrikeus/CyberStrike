@@ -90,6 +90,11 @@ const VULN_BASE_PERMISSIONS: Record<string, PermissionRule> = {
   scope_check: "allow",
   attack_script: "allow",
   skill: "allow",
+  // The hypothesis gate (coverage-note.ts) refuses record_coverage_note until the specialist has
+  // written its hypotheses as a todo list and worked them. That list is created with `todowrite` —
+  // so the specialist MUST be able to call it, or the gate deadlocks and no coverage note can ever
+  // be recorded (observed live: "the coverage-note gate requires a todowrite tool ... not available").
+  todowrite: "allow",
   http_replay: "allow",
   http_replay_raw: "allow",
   web_update_credential: "allow",

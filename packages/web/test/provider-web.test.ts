@@ -85,6 +85,11 @@ describe("WebProvider", () => {
     }
   })
 
+  test("all vuln agents can write todos (hypothesis gate needs todowrite, else record_coverage_note deadlocks)", () => {
+    const specialists = new WebProvider().agentSpecs().filter((s) => s.role === "specialist")
+    for (const s of specialists) expect(s.permissions.todowrite).toBe("allow")
+  })
+
   test("orchestrator denies everything except delegation + reads", () => {
     const orch = new WebProvider().agentSpecs().find((s) => s.name === "wstg-agent")!
     expect(orch.permissions["*"]).toBe("deny")
