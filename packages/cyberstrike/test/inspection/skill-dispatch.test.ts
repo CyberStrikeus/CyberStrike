@@ -58,21 +58,21 @@ describe("SkillDispatch.prompt", () => {
 describe("SkillDispatch.dispatch — orchestration (one agent per category, bounded)", () => {
   const unit = (target: string): SkillFloor.Unit => ({ skill: "s", category: "c", scope: "endpoint", target, host: "h", endpointKey: target })
 
-  test("one agent per non-empty category with an agent; empties skipped, no-agent recorded", async () => {
+  test("dispatches EVERY category with an agent (incl. empty floor → active-hunt only); no-agent recorded", async () => {
     const seen: Record<string, string> = {}
     const r = await SkillDispatch.dispatch(
       {
         "input-validation": [unit("e1")],
         "config-deployment": [unit("h1")],
-        "weak-cryptography": [], // empty → skipped
+        "weak-cryptography": [], // empty floor — still dispatched (active-hunt), NOT skipped (#94)
         llm: [unit("e2")], // no agent → noAgent
       },
       { resolveAgent: async (c) => (c === "llm" ? undefined : `wstg-${c}`), spawn: async (j) => void (seen[j.category] = j.agent) },
     )
-    expect(r.dispatched.sort()).toEqual(["config-deployment", "input-validation"])
+    expect(r.dispatched.sort()).toEqual(["config-deployment", "input-validation", "weak-cryptography"])
     expect(r.noAgent).toEqual(["llm"])
     expect(seen["input-validation"]).toBe("wstg-input-validation")
-    expect("weak-cryptography" in seen).toBe(false)
+    expect(seen["weak-cryptography"]).toBe("wstg-weak-cryptography") // empty floor still gets a specialist
   })
 
   test("never runs more than `concurrency` agents in flight", async () => {

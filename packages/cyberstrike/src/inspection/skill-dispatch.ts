@@ -98,8 +98,10 @@ export namespace SkillDispatch {
   ): Promise<{ dispatched: string[]; noAgent: string[] }> {
     const jobs: Job[] = []
     const noAgent: string[] = []
+    // No empty-skip here: run() decides the set (a category with an EMPTY floor is dispatched on purpose
+    // so active-hunt still hunts that angle over the traffic, #94). Callers that pass only non-empty
+    // categories get the same result.
     for (const [category, units] of Object.entries(plan)) {
-      if (!units.length) continue
       const agent = await opts.resolveAgent(category)
       if (!agent) {
         noAgent.push(category)
@@ -128,11 +130,23 @@ export namespace SkillDispatch {
     resolveAgent: ResolveAgent
     spawn: Spawn
     concurrency?: number
+    // All agent-backed categories (#94): every one is dispatched at least once per session so each angle
+    // hunts the traffic, even a category with no floor skill. Omit to dispatch only floor-matched categories.
+    categories?: () => Promise<string[]>
   }): Promise<{ dispatched: string[]; noAgent: string[] }> {
     // floorDefs/methodologyDefs are SYNC and do NOT build the skill index. The runner fires at
     // ingest-settle, which can be before any skill-tool use has lazily built it — so without this the
     // floor is empty and nothing dispatches. ensureBuilt is idempotent (no-op once built).
     await SkillIndex.ensureBuilt()
-    return dispatch(planFor(opts.sessionID), { ...opts, methodology: SkillIndex.methodologyDefs() })
+    const floor = planFor(opts.sessionID) // categories WITH outstanding floor units
+    const toDispatch: Record<string, SkillFloor.Unit[]> = { ...floor }
+    if (opts.categories) {
+      const ran = SkillCoverage.ranCategories(opts.sessionID)
+      for (const c of await opts.categories()) {
+        if (c in toDispatch) continue // already queued with outstanding floor units
+        if (!ran.has(c)) toDispatch[c] = [] // never ran this session → dispatch active-hunt-only (empty floor)
+      }
+    }
+    return dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs() })
   }
 }

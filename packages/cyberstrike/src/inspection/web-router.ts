@@ -35,6 +35,12 @@ export function resolveSpecialistAgent(category: string): Promise<string | undef
   return agentForClass(category as SpecialistClass)
 }
 
+// Every WSTG category that resolves to a specialist agent (#94): the skill-driven runner dispatches each
+// at least once per session so every angle hunts the traffic, even a category with no floor skill yet.
+export async function allSpecialistCategories(): Promise<string[]> {
+  return Object.keys(await classMap())
+}
+
 export class WebInspectionRouter implements InspectionRouter {
   async resolve(target: InspectionTarget, evidence: Evidence[]): Promise<string[]> {
     const agents = new Set<string>()

@@ -5,7 +5,7 @@ import { SessionPrompt } from "@/session/prompt"
 import { InspectionTranscript } from "./transcript"
 import { SkillDispatch } from "./skill-dispatch"
 import { SkillCoverage } from "./skill-coverage"
-import { resolveSpecialistAgent } from "./web-router"
+import { resolveSpecialistAgent, allSpecialistCategories } from "./web-router"
 
 const log = Log.create({ service: "skill-inspection-runner" })
 
@@ -69,6 +69,7 @@ export class SkillInspectionRunner {
           sessionID: this.sessionID,
           concurrency: CONCURRENCY,
           resolveAgent: resolveSpecialistAgent,
+          categories: allSpecialistCategories,
           spawn: (job) => this.spawn(job, model),
         }).catch((e) => {
           log.warn("skill dispatch pass failed", { sessionID: this.sessionID, err: String(e) })
@@ -103,6 +104,9 @@ export class SkillInspectionRunner {
       // once its specialist finished. Coarse by design (per-unit the agent tested or ruled out within
       // the pass); the agent's own record_coverage_note still feeds the richer per-class prompt memory.
       for (const u of job.units) SkillCoverage.record(this.sessionID, u, "tested", { by: job.agent })
+      // Per-category sentinel so a skill-less category (empty floor) still records that it ran this
+      // session (SkillCoverage.ranCategories) and isn't re-dispatched every ingest-settle (#94).
+      SkillCoverage.record(this.sessionID, { skill: "__ran__", category: job.category, scope: "host", target: job.category, host: job.category }, "tested", { by: job.agent })
     } catch (e) {
       void InspectionTranscript.completeDispatch(child.id, "failed")
       log.warn("skill specialist errored", { sessionID: this.sessionID, category: job.category, err: String(e) })

@@ -76,6 +76,19 @@ export namespace SkillCoverage {
     return outstanding(floor, doneKeys(sessionID))
   }
 
+  // Categories that have already had a specialist pass this session (#94) — any DONE row for the category,
+  // including the per-category sentinel the runner writes so a skill-less category still records that it ran.
+  export function ranCategories(sessionID: string): Set<string> {
+    const rows = Database.use((db) =>
+      db
+        .selectDistinct({ category: SkillCoverageTable.category })
+        .from(SkillCoverageTable)
+        .where(and(eq(SkillCoverageTable.session_id, sessionID), inArray(SkillCoverageTable.status, DONE)))
+        .all(),
+    )
+    return new Set(rows.map((r) => r.category))
+  }
+
   // Full per-skill coverage report for a session.
   export function all(sessionID: string) {
     return Database.use((db) =>
