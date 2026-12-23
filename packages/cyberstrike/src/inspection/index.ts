@@ -1,5 +1,6 @@
 export { InspectionQueue } from "./queue"
 export { InspectionDispatcher } from "./dispatcher"
+export { SkillInspectionRunner } from "./skill-inspection"
 export { SessionLifecycle } from "./lifecycle"
 export { WebInspectionRouter } from "./web-router"
 export { ensureWebInspection, addWebActivitySource, removeWebActivitySource, getWebInspection, destroyWebInspection } from "./web-bridge"

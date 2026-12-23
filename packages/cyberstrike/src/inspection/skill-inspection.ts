@@ -1,0 +1,120 @@
+import { Log } from "@/util/log"
+import { withTimeout } from "@/util/timeout"
+import { Session } from "@/session"
+import { SessionPrompt } from "@/session/prompt"
+import { InspectionTranscript } from "./transcript"
+import { SkillDispatch } from "./skill-dispatch"
+import { resolveSpecialistAgent } from "./web-router"
+
+const log = Log.create({ service: "skill-inspection-runner" })
+
+// Debounce the ingest-settle wake: crawling arrives in bursts, so wait this long after the last hit
+// before planning a pass — one pass covers the batch (and the inventory is meaningful by then).
+const DEBOUNCE_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_DEBOUNCE_MS) || 8000)
+// Per-specialist ceiling — a category agent that hasn't finished in this long is cancelled; its units
+// stay un-recorded in SkillCoverage and are re-dispatched next pass (the coverage guarantee holds).
+const DISPATCH_TIMEOUT_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_TIMEOUT_MS) || 1_800_000)
+const CONCURRENCY = Math.max(1, Number(process.env.CYBERSTRIKE_INSPECTION_CONCURRENCY) || 3)
+
+type Model = Awaited<ReturnType<typeof SessionPrompt.lastModel>>
+
+// Skill-driven dispatch runner (#94): the floor + active-hunt replacement for the signal-fed
+// InspectionQueue → InspectionDispatcher. On ingest-settle it plans the coverage floor for the session
+// (SkillDispatch.run) and spawns ONE specialist per category — each handed its mandatory checklist AND
+// the universal hunt methodology. Per-unit state lives in SkillCoverage, so a re-run after more crawling
+// only dispatches NEW units. escalation-hunter still runs last (via onDrain), unchanged.
+export class SkillInspectionRunner {
+  readonly sessionID: string
+  private running = false
+  private dirty = false
+  private timer: ReturnType<typeof setTimeout> | undefined
+  // Fired after a pass's specialists all finish — the seam web-bridge uses to kick triage + escalation,
+  // exactly as the signal dispatcher's onDrain did.
+  onDrain: () => void = () => {}
+
+  constructor(sessionID: string) {
+    this.sessionID = sessionID
+  }
+
+  get active(): boolean {
+    return this.running
+  }
+
+  // Debounced wake: a burst of ingest coalesces into one scheduled pass.
+  wake(): void {
+    if (process.env.CYBERSTRIKE_INGEST_DRY_RUN === "true") return
+    if (this.running) {
+      this.dirty = true
+      return
+    }
+    if (this.timer) return
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      void this.run()
+    }, DEBOUNCE_MS)
+  }
+
+  private async run(): Promise<void> {
+    if (this.running) {
+      this.dirty = true
+      return
+    }
+    this.running = true
+    try {
+      do {
+        this.dirty = false
+        const model = await SessionPrompt.lastModel(this.sessionID)
+        const r = await SkillDispatch.run({
+          sessionID: this.sessionID,
+          concurrency: CONCURRENCY,
+          resolveAgent: resolveSpecialistAgent,
+          spawn: (job) => this.spawn(job, model),
+        }).catch((e) => {
+          log.warn("skill dispatch pass failed", { sessionID: this.sessionID, err: String(e) })
+          return { dispatched: [] as string[], noAgent: [] as string[] }
+        })
+        log.info("skill dispatch pass", { sessionID: this.sessionID, dispatched: r.dispatched.length, noAgent: r.noAgent.join(",") })
+      } while (this.dirty)
+    } finally {
+      this.running = false
+      this.onDrain()
+      if (this.dirty) this.wake()
+    }
+  }
+
+  // Spawn one category specialist as a child session — inline-navigable in the root transcript, so the
+  // root agent is aware of it (parity with the signal dispatcher's dispatch()).
+  private async spawn(job: SkillDispatch.Job, model: Model): Promise<void> {
+    const child = await Session.create({ parentID: this.sessionID, title: `Inspect ${job.category} (@${job.agent})` })
+    await InspectionTranscript.recordDispatch({ sessionID: this.sessionID, childSessionID: child.id, agent: job.agent, label: job.category, model })
+    const run = SessionPrompt.prompt({ sessionID: child.id, agent: job.agent, model, parts: [{ type: "text", text: job.prompt }] })
+    run.catch(() => {})
+    try {
+      if (DISPATCH_TIMEOUT_MS <= 0) await run
+      else
+        await withTimeout(run, DISPATCH_TIMEOUT_MS, () => {
+          log.warn("skill specialist timed out — cancelling child", { child: child.id, sessionID: this.sessionID })
+          SessionPrompt.cancel(child.id)
+        })
+      void InspectionTranscript.completeDispatch(child.id, "examined")
+    } catch (e) {
+      void InspectionTranscript.completeDispatch(child.id, "failed")
+      log.warn("skill specialist errored", { sessionID: this.sessionID, category: job.category, err: String(e) })
+    }
+  }
+
+  // ── Registry + static trigger ──────────────────────────────────────────────────────────────────────
+  private static runners = new Map<string, SkillInspectionRunner>()
+  static register(r: SkillInspectionRunner): void {
+    SkillInspectionRunner.runners.set(r.sessionID, r)
+  }
+  static unregister(sessionID: string): void {
+    const r = SkillInspectionRunner.runners.get(sessionID)
+    if (r?.timer) clearTimeout(r.timer)
+    SkillInspectionRunner.runners.delete(sessionID)
+  }
+  // Wake the right session's runner on ingest-settle. No-op for sessions without skill dispatch running.
+  static wake(sessionID: string): void {
+    SkillInspectionRunner.runners.get(sessionID)?.wake()
+  }
+}

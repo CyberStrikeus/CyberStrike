@@ -32,7 +32,7 @@ import { WebObject } from "../../session/web/web-object"
 import { WebFunction } from "../../session/web/web-function"
 import { WebInspect } from "../../session/web/web-inspect"
 import { WellKnown } from "../../session/web/well-known"
-import { ensureWebInspection, getWebInspection, addWebActivitySource, ensureAssessmentNotifier, ensureWatchdog, armWatchdog } from "../../inspection"
+import { ensureWebInspection, getWebInspection, addWebActivitySource, ensureAssessmentNotifier, ensureWatchdog, armWatchdog, SkillInspectionRunner } from "../../inspection"
 import { ApiProbe } from "../../session/web/api-probe"
 import { WebScope } from "../../session/web/scope"
 import { UiObservation } from "../../session/web/ui-observation"
@@ -2106,6 +2106,7 @@ export const SessionRoutes = lazy(() =>
         // owning WSTG specialist per flagged endpoint) and the lifecycle tracks phase → complete.
         // Idempotent; safe on every ingest. (Replaced the old WebRetest/RetestWorker path — #19.)
         ensureWebInspection(sessionID)
+        SkillInspectionRunner.wake(sessionID) // skill-driven dispatch (#94): plan+spawn per-category on ingest-settle (no-op unless the runner is registered, i.e. CYBERSTRIKE_SKILL_DISPATCH)
         ensureAssessmentNotifier() // POST a webhook when a session reaches phase "complete" (#19)
         ensureWatchdog() // subscribe the idle / phase-complete triggers (idempotent)
         armWatchdog(sessionID) // GUARANTEE: arm the watch on every ingest so completion is driven even

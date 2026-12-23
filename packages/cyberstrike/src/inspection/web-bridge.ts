@@ -4,6 +4,7 @@ import { SessionLifecycle } from "./lifecycle"
 import { WebInspectionRouter } from "./web-router"
 import { TriageRunner } from "./triage"
 import { EscalationRunner } from "./escalation"
+import { SkillInspectionRunner } from "./skill-inspection"
 import { Liveness } from "@/session/web/liveness"
 import { ReauthMode } from "@/session/web/reauth"
 import { WebCredential } from "@/session/web/web-credential"
@@ -74,12 +75,19 @@ function ensureReauthAutopilot(): void {
 interface Inst {
   queue: InspectionQueue
   dispatcher: InspectionDispatcher
+  skill: SkillInspectionRunner
   lifecycle: SessionLifecycle
   triage: TriageRunner
   escalation: EscalationRunner
   started: boolean
 }
 const instances = new Map<string, Inst>()
+
+// Skill-driven dispatch (#94) migration switch. When set, ingest-settle drives the per-category skill
+// floor (SkillInspectionRunner) INSTEAD of the signal-fed queue dispatcher; everything downstream
+// (triage, escalation, lifecycle) is unchanged. Temporary scaffolding: #8 removes the signal path and
+// makes this the only one. Default OFF so the current behavior is untouched until a live test validates.
+const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH === "1" || process.env.CYBERSTRIKE_SKILL_DISPATCH === "true"
 
 // Get-or-create the per-session instance WITHOUT starting the dispatcher/lifecycle. The queue is safe
 // to flag + read from here; nothing dispatches. Used by the WebInspect facade so a flag stays passive
@@ -99,10 +107,11 @@ export function getWebInspection(sessionID: string): Inst {
   })
   const router = new WebInspectionRouter()
   const dispatcher = new InspectionDispatcher(queue, router)
+  const skill = new SkillInspectionRunner(sessionID)
   const lifecycle = new SessionLifecycle(sessionID, "web", queue)
   const triage = new TriageRunner(sessionID)
   const escalation = new EscalationRunner(sessionID)
-  const inst: Inst = { queue, dispatcher, lifecycle, triage, escalation, started: false }
+  const inst: Inst = { queue, dispatcher, skill, lifecycle, triage, escalation, started: false }
   instances.set(sessionID, inst)
   return inst
 }
@@ -112,8 +121,14 @@ export function getWebInspection(sessionID: string): Inst {
 export function ensureWebInspection(sessionID: string): Inst {
   const inst = getWebInspection(sessionID)
   if (!inst.started) {
-    InspectionDispatcher.register(inst.dispatcher)
-    InspectionDispatcher.start()
+    if (SKILL_DISPATCH) {
+      // Skill-driven: the runner is woken on ingest-settle (SkillInspectionRunner.wake); no queue drain
+      // loop to start. The signal queue is left idle (nothing flags into dispatch).
+      SkillInspectionRunner.register(inst.skill)
+    } else {
+      InspectionDispatcher.register(inst.dispatcher)
+      InspectionDispatcher.start()
+    }
     // Credential-freshness gate (#76 phase 1): activate the WebCredential.Updated subscription that
     // clears a stale mark on re-auth, so the dispatcher's liveness gate releases when the session is
     // refreshed. Idempotent (Instance-scoped).
@@ -128,13 +143,16 @@ export function ensureWebInspection(sessionID: string): Inst {
     // Specialist-in-flight source: while the dispatcher is draining the queue it is running spawned
     // WSTG child-sessions, so the lifecycle must not settle to "complete" yet. Registered here (not the
     // ingest bootstrap) so it is always present whenever inspection is actually started (#19).
-    inst.lifecycle.addSource({ name: "specialist", isActive: () => inst.dispatcher.active })
-    // Auto-triage (#41): when the queue drains, finalize draft findings; keep the lifecycle out of
+    // The active specialist driver — skill-floor runner or signal queue dispatcher. Both expose `active`
+    // (lifecycle waits on it) and `onDrain` (kick triage + escalation when the pass finishes).
+    const driver = SKILL_DISPATCH ? inst.skill : inst.dispatcher
+    inst.lifecycle.addSource({ name: "specialist", isActive: () => driver.active })
+    // Auto-triage (#41): when the pass drains, finalize draft findings; keep the lifecycle out of
     // "complete" while a triage pass is in flight, so "complete" means scanned AND triaged.
     // Escalation (#84): a drain is also the moment to run a hunt pass over the complete finding set —
     // findings also auto-trigger the hunter as they arrive (Vulnerability.Event.Updated), this is the
     // final sweep. The lifecycle waits for an in-flight hunt before "complete".
-    inst.dispatcher.onDrain = () => {
+    driver.onDrain = () => {
       inst.triage.wake()
       inst.escalation.wake()
     }
@@ -171,6 +189,7 @@ export function destroyWebInspection(sessionID: string): void {
   if (!inst) return
   inst.lifecycle.stop()
   InspectionDispatcher.unregister(sessionID, "web")
+  SkillInspectionRunner.unregister(sessionID)
   EscalationRunner.unregister(sessionID)
   instances.delete(sessionID)
 }

@@ -29,6 +29,12 @@ async function agentForClass(cls: SpecialistClass): Promise<string | undefined> 
   return (await classMap())[cls]
 }
 
+// Skill-driven dispatch (#94) resolves a category (a SpecialistClass slug carried on the skill) → agent
+// through the SAME provider class→agent map the signal router uses, so both paths agree on ownership.
+export function resolveSpecialistAgent(category: string): Promise<string | undefined> {
+  return agentForClass(category as SpecialistClass)
+}
+
 export class WebInspectionRouter implements InspectionRouter {
   async resolve(target: InspectionTarget, evidence: Evidence[]): Promise<string[]> {
     const agents = new Set<string>()
