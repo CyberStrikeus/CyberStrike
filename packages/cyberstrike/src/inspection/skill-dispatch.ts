@@ -123,12 +123,16 @@ export namespace SkillDispatch {
   // DB-backed entry: plan the floor for the session, then dispatch. This is the skill-driven replacement
   // for the signal-fed InspectionQueue → InspectionDispatcher entry (the queue's per-unit state is now
   // SkillCoverage). Wired to the ingest-settle seam in #8.
-  export function run(opts: {
+  export async function run(opts: {
     sessionID: string
     resolveAgent: ResolveAgent
     spawn: Spawn
     concurrency?: number
   }): Promise<{ dispatched: string[]; noAgent: string[] }> {
+    // floorDefs/methodologyDefs are SYNC and do NOT build the skill index. The runner fires at
+    // ingest-settle, which can be before any skill-tool use has lazily built it — so without this the
+    // floor is empty and nothing dispatches. ensureBuilt is idempotent (no-op once built).
+    await SkillIndex.ensureBuilt()
     return dispatch(planFor(opts.sessionID), { ...opts, methodology: SkillIndex.methodologyDefs() })
   }
 }
