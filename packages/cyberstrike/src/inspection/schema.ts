@@ -36,3 +36,30 @@ export const InspectionQueueTable = sqliteTable(
     ),
   ],
 )
+
+// Per-skill coverage matrix (#94, skill-driven): one row per coverage UNIT — (session, skill, scope,
+// target) where target is a host (scope=host) or an endpoint key_hash (scope=endpoint). This is BOTH
+// the per-skill coverage report AND the dedup that makes dispatch incremental: a unit already here as
+// tested/covered is not re-worked when the crawl grows.
+export const SkillCoverageTable = sqliteTable(
+  "skill_coverage",
+  {
+    id: text().primaryKey(),
+    session_id: text()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    skill: text().notNull(),
+    category: text().notNull(),
+    scope: text().notNull(), // "host" | "endpoint"
+    target: text().notNull(), // host (scope=host) or endpoint key_hash (scope=endpoint)
+    status: text().notNull(), // "pending" | "tested" | "covered" | "not_applicable"
+    outcome: text(), // short note / finding ref / "clean"
+    tested_by: text(), // agent name
+    ...Timestamps,
+  },
+  (table) => [
+    uniqueIndex("skill_coverage_unit_idx").on(table.session_id, table.skill, table.scope, table.target),
+    index("skill_coverage_session_idx").on(table.session_id),
+    index("skill_coverage_status_idx").on(table.session_id, table.status),
+  ],
+)

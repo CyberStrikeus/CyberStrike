@@ -15,6 +15,7 @@ export namespace Identifier {
     request: "req",
     request_observation: "rob",
     coverage_note: "cov",
+    skill_coverage: "skcv",
     web_credential: "wcr",
     web_role: "wrl",
     web_js: "wjs",
