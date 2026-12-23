@@ -908,7 +908,15 @@ function snippet(text: string | undefined): string | undefined {
   return t.length > 160 ? t.slice(0, 157) + "..." : t
 }
 
+// Skill-driven dispatch (#94): the floor drives specialists, NOT routed signals. Routing a signal would
+// populate an InspectionQueue that the skill path never drains — leaving the lifecycle stuck at
+// pending>0 (so escalation never starts). So under the flag, signal ROUTING is off. Signals are still
+// GENERATED (Vortex corpus / UI / agent vortex_query) — only their dispatch-driving is removed here; the
+// full generation teardown is #8, after its consumers are reconciled.
+const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH === "1" || process.env.CYBERSTRIKE_SKILL_DISPATCH === "true"
+
 function bridgeSignals(sessionID: string, store: TrafficStore, signals: Signal[]): number {
+  if (SKILL_DISPATCH) return 0
   let routed = 0
   for (const s of signals) {
     try {
@@ -940,6 +948,7 @@ function bridgeSignals(sessionID: string, store: TrafficStore, signals: Signal[]
 // signals (each carries its keyHash + resolved owner), so no re-ingest is needed. WebInspect.flag
 // dedups, so re-running is a no-op; the queue Updated event wakes the dispatcher. Returns counts.
 export function routeAllSignals(sessionID: string): { flagged: number; total: number; skipped: number; acknowledged: number } {
+  if (SKILL_DISPATCH) return { flagged: 0, total: 0, skipped: 0, acknowledged: 0 } // #94: no signal→queue routing under skill-driven
   const view = vortexSignals(sessionID).signals // also materializes corpus/CORS signals before we triage
   let flagged = 0
   let skipped = 0
