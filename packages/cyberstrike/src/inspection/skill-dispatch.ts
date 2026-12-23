@@ -69,4 +69,54 @@ export namespace SkillDispatch {
     )
     return lines.join("\n")
   }
+
+  export type Job = { category: string; agent: string; prompt: string }
+  export type Spawn = (job: Job) => Promise<void>
+  export type ResolveAgent = (category: string) => Promise<string | undefined>
+
+  // Orchestration core (pure of the DB — plan is passed in, so it unit-tests without a session): resolve
+  // each non-empty category to its WSTG specialist (category === SpecialistClass), spawn ONE agent per
+  // category handed its FULL checklist (not one per unit — that is the N×M fan-out we are avoiding), and
+  // bound the fan-out by concurrency. The agent records coverage per unit itself, so an incremental crawl
+  // re-plans against SkillCoverage and only dispatches NEW units. Injected spawn keeps the live Session
+  // machinery out of the test. escalation-hunter is unaffected: it still runs last, over what these find.
+  export async function dispatch(
+    plan: Record<string, SkillFloor.Unit[]>,
+    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number },
+  ): Promise<{ dispatched: string[]; noAgent: string[] }> {
+    const jobs: Job[] = []
+    const noAgent: string[] = []
+    for (const [category, units] of Object.entries(plan)) {
+      if (!units.length) continue
+      const agent = await opts.resolveAgent(category)
+      if (!agent) {
+        noAgent.push(category)
+        continue
+      }
+      jobs.push({ category, agent, prompt: prompt(category, units) })
+    }
+    const dispatched: string[] = []
+    let next = 0
+    const worker = async () => {
+      while (next < jobs.length) {
+        const job = jobs[next++]
+        await opts.spawn(job)
+        dispatched.push(job.category)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, opts.concurrency ?? 3), jobs.length) }, worker))
+    return { dispatched, noAgent }
+  }
+
+  // DB-backed entry: plan the floor for the session, then dispatch. This is the skill-driven replacement
+  // for the signal-fed InspectionQueue → InspectionDispatcher entry (the queue's per-unit state is now
+  // SkillCoverage). Wired to the ingest-settle seam in #8.
+  export function run(opts: {
+    sessionID: string
+    resolveAgent: ResolveAgent
+    spawn: Spawn
+    concurrency?: number
+  }): Promise<{ dispatched: string[]; noAgent: string[] }> {
+    return dispatch(planFor(opts.sessionID), opts)
+  }
 }

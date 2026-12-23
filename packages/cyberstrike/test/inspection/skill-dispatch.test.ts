@@ -43,3 +43,42 @@ describe("SkillDispatch.prompt", () => {
     expect(text).toContain("record_coverage_note")
   })
 })
+
+describe("SkillDispatch.dispatch — orchestration (one agent per category, bounded)", () => {
+  const unit = (target: string): SkillFloor.Unit => ({ skill: "s", category: "c", scope: "endpoint", target, host: "h", endpointKey: target })
+
+  test("one agent per non-empty category with an agent; empties skipped, no-agent recorded", async () => {
+    const seen: Record<string, string> = {}
+    const r = await SkillDispatch.dispatch(
+      {
+        "input-validation": [unit("e1")],
+        "config-deployment": [unit("h1")],
+        "weak-cryptography": [], // empty → skipped
+        llm: [unit("e2")], // no agent → noAgent
+      },
+      { resolveAgent: async (c) => (c === "llm" ? undefined : `wstg-${c}`), spawn: async (j) => void (seen[j.category] = j.agent) },
+    )
+    expect(r.dispatched.sort()).toEqual(["config-deployment", "input-validation"])
+    expect(r.noAgent).toEqual(["llm"])
+    expect(seen["input-validation"]).toBe("wstg-input-validation")
+    expect("weak-cryptography" in seen).toBe(false)
+  })
+
+  test("never runs more than `concurrency` agents in flight", async () => {
+    let inflight = 0
+    let max = 0
+    const plan = Object.fromEntries(["a", "b", "c", "d"].map((c) => [c, [unit(c)]]))
+    await SkillDispatch.dispatch(plan, {
+      concurrency: 2,
+      resolveAgent: async (c) => `wstg-${c}`,
+      spawn: async () => {
+        inflight++
+        max = Math.max(max, inflight)
+        await new Promise((r) => setTimeout(r, 5))
+        inflight--
+      },
+    })
+    expect(max).toBeLessThanOrEqual(2)
+    expect(max).toBeGreaterThan(1) // genuinely parallel, not serial
+  })
+})

@@ -1,7 +1,7 @@
 ---
 name: tech-nginx
 description: "nginx fingerprinted — alias/off-by-slash path traversal, merge_slashes normalization bypass, misconfigured location/proxy_pass (SSRF), status/config exposure, and version CVEs"
-category: configuration
+category: config-deployment
 version: "1.0.0"
 author: cyberstrike
 tags: [nginx, reverse-proxy, config-deployment, info-disclosure, traversal]

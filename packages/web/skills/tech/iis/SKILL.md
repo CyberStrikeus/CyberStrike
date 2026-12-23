@@ -1,7 +1,7 @@
 ---
 name: tech-iis-aspnet
 description: "Microsoft IIS / ASP.NET fingerprinted — short-name (8.3) enumeration, web.config & source disclosure, ASP.NET debug/trace leakage, HTTP-verb auth bypass, and IIS-specific CVEs"
-category: configuration
+category: config-deployment
 version: "1.0.0"
 author: cyberstrike
 tags: [iis, aspnet, dotnet, windows, config-deployment, info-disclosure]
