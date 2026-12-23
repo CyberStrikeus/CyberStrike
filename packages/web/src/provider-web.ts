@@ -74,6 +74,11 @@ const VULN_BASE_PERMISSIONS: Record<string, PermissionRule> = {
   // neither of which the old HTTP-pattern denylist caught. Deny it outright.
   bash: "deny",
   webfetch: "deny",
+  // vortex_probe is a SESSION-WIDE auto-probe (route/infra via probeSession), not a specialist tool —
+  // it is not in VORTEX_READ_PERMISSIONS. Agents reached for it anyway and the call stalled (ask-fallthrough
+  // in a background child → never resolved → "Tool execution aborted" → the agent retry-looped). Deny it
+  // outright so it fails fast; targeted probing is inject_probe + http_replay (#94).
+  vortex_probe: "deny",
   web_get_session_context: "allow",
   web_get_detail: "allow",
   web_get_request_detail: "allow",
