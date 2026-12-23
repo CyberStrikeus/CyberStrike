@@ -62,6 +62,18 @@ export namespace Skill {
       })
     }
   }
+  // Machine-readable applicability for the skill-driven coverage floor (#94). Lenient (frontmatter may
+  // be hand-written); the floor-builder (SkillFloor) applies the typed semantics.
+  export const AppliesTo = z.object({
+    tech: z.array(z.string()).optional(),
+    methods: z.array(z.string()).optional(),
+    endpoint: z.array(z.string()).optional(),
+    auth: z.string().optional(),
+    scope: z.string().optional(),
+    path_hints: z.array(z.string()).optional(),
+  })
+  export type AppliesTo = z.infer<typeof AppliesTo>
+
   export const Info = z.object({
     name: z.string(),
     description: z.string(),
@@ -84,6 +96,7 @@ export namespace Skill {
     chains_with: z.array(z.string()).optional(),
     prerequisites: z.array(z.string()).optional(),
     severity_boost: z.record(z.string(), z.string()).optional(),
+    applies_to: AppliesTo.optional(),
     slash: z.boolean().optional(),
   })
   export type Info = z.infer<typeof Info>
@@ -206,6 +219,10 @@ export namespace Skill {
         severity_boost:
           typeof raw.severity_boost === "object" && raw.severity_boost !== null && !Array.isArray(raw.severity_boost)
             ? (raw.severity_boost as Record<string, string>)
+            : undefined,
+        applies_to:
+          raw.applies_to && typeof raw.applies_to === "object" && !Array.isArray(raw.applies_to)
+            ? (raw.applies_to as AppliesTo)
             : undefined,
         slash: raw.slash === true ? true : undefined,
       }

@@ -1,5 +1,6 @@
 import { Log } from "../util/log"
 import { Skill } from "./skill"
+import { SkillFloor } from "../inspection/skill-floor"
 
 export namespace SkillIndex {
   const log = Log.create({ service: "skill-index" })
@@ -15,6 +16,7 @@ export namespace SkillIndex {
     chains_with: string[]
     prerequisites: string[]
     severity_boost: Record<string, string>
+    applies_to?: Skill.AppliesTo
     verified?: string
   }
 
@@ -37,8 +39,22 @@ export namespace SkillIndex {
       chains_with: skill.chains_with ?? [],
       prerequisites: skill.prerequisites ?? [],
       severity_boost: skill.severity_boost ?? {},
+      applies_to: skill.applies_to,
       verified: skill.verified,
     }
+  }
+
+  // Skills that carry machine-readable `applies_to` → SkillFloor.SkillDef[] for the coverage floor
+  // (#94). Skills WITHOUT applies_to are intentionally excluded here: they remain agent-pulled (via
+  // search by category/tech), not floor-mandatory. The floor therefore grows as rules are converted.
+  export function floorDefs(category?: string): SkillFloor.SkillDef[] {
+    const out: SkillFloor.SkillDef[] = []
+    for (const e of entries.values()) {
+      if (category && e.category !== category) continue
+      if (!e.applies_to) continue
+      out.push({ name: e.name, category: e.category ?? "", appliesTo: e.applies_to as unknown as SkillFloor.AppliesTo })
+    }
+    return out
   }
 
   function indexEntry(entry: Entry) {
