@@ -28,17 +28,29 @@ export namespace SkillDispatch {
   // The dispatch prompt for one WSTG category agent, carrying its MANDATORY checklist (the outstanding
   // coverage units). The agent orients from traffic, pulls each skill, works the checks via Vortex, and
   // records coverage per unit. No signal is involved — the floor IS the work.
-  export function prompt(category: string, units: SkillFloor.Unit[]): string {
+  export function prompt(category: string, units: SkillFloor.Unit[], methodology: { name: string; description: string }[] = []): string {
     const bySkill: Record<string, SkillFloor.Unit[]> = {}
     for (const u of units) (bySkill[u.skill] ??= []).push(u)
 
     const lines: string[] = [
       `You are the \`${category}\` WSTG specialist for this engagement.`,
       "",
+    ]
+    if (methodology.length) {
+      lines.push(
+        "## First — load and follow the hunt methodology (do NOT work the checklist in isolation):",
+        ...methodology.map((m) => `- \`skill load ${m.name}\` — ${m.description}`),
+        "",
+        "That loop is how you test what the library covers AND what it doesn't; the checklist below is its",
+        "floor, worked inside the loop — not a standalone to tick and close.",
+        "",
+      )
+    }
+    lines.push(
       "Your MANDATORY coverage checklist for this session (do NOT skip any unit; you may ADD deeper",
       "hypotheses and search for more skills, but every unit below must be worked and recorded):",
       "",
-    ]
+    )
     for (const [skill, us] of Object.entries(bySkill)) {
       const hostScoped = us.filter((u) => u.scope === "host")
       const epScoped = us.filter((u) => u.scope === "endpoint")
@@ -82,7 +94,7 @@ export namespace SkillDispatch {
   // machinery out of the test. escalation-hunter is unaffected: it still runs last, over what these find.
   export async function dispatch(
     plan: Record<string, SkillFloor.Unit[]>,
-    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number },
+    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number; methodology?: { name: string; description: string }[] },
   ): Promise<{ dispatched: string[]; noAgent: string[] }> {
     const jobs: Job[] = []
     const noAgent: string[] = []
@@ -93,7 +105,7 @@ export namespace SkillDispatch {
         noAgent.push(category)
         continue
       }
-      jobs.push({ category, agent, prompt: prompt(category, units) })
+      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []) })
     }
     const dispatched: string[] = []
     let next = 0
@@ -117,6 +129,6 @@ export namespace SkillDispatch {
     spawn: Spawn
     concurrency?: number
   }): Promise<{ dispatched: string[]; noAgent: string[] }> {
-    return dispatch(planFor(opts.sessionID), opts)
+    return dispatch(planFor(opts.sessionID), { ...opts, methodology: SkillIndex.methodologyDefs() })
   }
 }

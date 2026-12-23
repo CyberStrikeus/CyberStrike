@@ -42,6 +42,17 @@ describe("SkillDispatch.prompt", () => {
     expect(text).toContain("skill load")
     expect(text).toContain("record_coverage_note")
   })
+
+  test("injects universal methodology skills to load first", () => {
+    const p = SkillDispatch.plan(skills, inventory, new Set())
+    const text = SkillDispatch.prompt("input-validation", p["input-validation"], [
+      { name: "active-hunt", description: "the standing hunt loop" },
+    ])
+    expect(text).toContain("skill load active-hunt")
+    expect(text).toContain("the standing hunt loop")
+    // the loaded methodology precedes the mandatory checklist
+    expect(text.indexOf("active-hunt")).toBeLessThan(text.indexOf("MANDATORY"))
+  })
 })
 
 describe("SkillDispatch.dispatch — orchestration (one agent per category, bounded)", () => {

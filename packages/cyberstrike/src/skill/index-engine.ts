@@ -5,6 +5,10 @@ import { SkillFloor } from "../inspection/skill-floor"
 export namespace SkillIndex {
   const log = Log.create({ service: "skill-index" })
 
+  // Reserved skill category for the universal hunt methodology (#94): not a WSTG SpecialistClass, so it
+  // never routes to a single agent — methodologyDefs() hands these to every category specialist instead.
+  const METHODOLOGY_CATEGORY = "methodology"
+
   export type Entry = {
     name: string
     description: string
@@ -50,9 +54,21 @@ export namespace SkillIndex {
   export function floorDefs(category?: string): SkillFloor.SkillDef[] {
     const out: SkillFloor.SkillDef[] = []
     for (const e of entries.values()) {
+      if (e.category === METHODOLOGY_CATEGORY) continue // universal methodology, injected per #94 not a floor unit
       if (category && e.category !== category) continue
       if (!e.applies_to) continue
       out.push({ name: e.name, category: e.category ?? "", appliesTo: e.applies_to as unknown as SkillFloor.AppliesTo })
+    }
+    return out
+  }
+
+  // Universal methodology skills (category "methodology") — NOT a WSTG class, so never a coverage-floor
+  // unit; instead they are handed to EVERY category specialist to load and follow (#94 active-hunt loop:
+  // test what the library covers AND what it doesn't). Returns {name, description} for prompt injection.
+  export function methodologyDefs(): { name: string; description: string }[] {
+    const out: { name: string; description: string }[] = []
+    for (const e of entries.values()) {
+      if (e.category === METHODOLOGY_CATEGORY) out.push({ name: e.name, description: e.description })
     }
     return out
   }
