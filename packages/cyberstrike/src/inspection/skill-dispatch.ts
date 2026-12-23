@@ -82,7 +82,7 @@ export namespace SkillDispatch {
     return lines.join("\n")
   }
 
-  export type Job = { category: string; agent: string; prompt: string }
+  export type Job = { category: string; agent: string; prompt: string; units: SkillFloor.Unit[] }
   export type Spawn = (job: Job) => Promise<void>
   export type ResolveAgent = (category: string) => Promise<string | undefined>
 
@@ -105,7 +105,7 @@ export namespace SkillDispatch {
         noAgent.push(category)
         continue
       }
-      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []) })
+      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []), units })
     }
     const dispatched: string[] = []
     let next = 0

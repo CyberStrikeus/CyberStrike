@@ -4,6 +4,7 @@ import { Session } from "@/session"
 import { SessionPrompt } from "@/session/prompt"
 import { InspectionTranscript } from "./transcript"
 import { SkillDispatch } from "./skill-dispatch"
+import { SkillCoverage } from "./skill-coverage"
 import { resolveSpecialistAgent } from "./web-router"
 
 const log = Log.create({ service: "skill-inspection-runner" })
@@ -97,6 +98,11 @@ export class SkillInspectionRunner {
           SessionPrompt.cancel(child.id)
         })
       void InspectionTranscript.completeDispatch(child.id, "examined")
+      // Mark this category's dispatched units covered so planFor's incremental dedup (SkillCoverage.
+      // doneKeys) skips them next pass — mirrors the signal dispatcher marking a queue item examined
+      // once its specialist finished. Coarse by design (per-unit the agent tested or ruled out within
+      // the pass); the agent's own record_coverage_note still feeds the richer per-class prompt memory.
+      for (const u of job.units) SkillCoverage.record(this.sessionID, u, "tested", { by: job.agent })
     } catch (e) {
       void InspectionTranscript.completeDispatch(child.id, "failed")
       log.warn("skill specialist errored", { sessionID: this.sessionID, category: job.category, err: String(e) })
