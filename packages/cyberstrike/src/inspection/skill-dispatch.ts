@@ -56,8 +56,16 @@ export namespace SkillDispatch {
       "4. Report a finding (aggregated per the skill's How-to-Report) OR, if clean, record coverage.",
       "5. `record_coverage_note` for the (skill, target) so it is marked worked (and not re-dispatched).",
       "",
-      "Then look for any further in-category hypotheses the traffic suggests; add + work them; stop when the",
-      "checklist and your added hypotheses are resolved.",
+      "## The checklist is your FLOOR, not your ceiling — this is where the real findings come from",
+      "A checklist worked mechanically finds mechanical bugs. The best findings come from REASONING over",
+      "the full captured traffic like a sharp pentester with a complete Burp history. So, for YOUR domain:",
+      "- `vortex_query` the ENTIRE captured corpus (all requests/responses/intercepted traffic, params,",
+      "  object values, auth flows) — NOT only the checklist endpoints. The data is all there; use it.",
+      "- Ask: what stands out? odd parameters, inconsistent auth, values that look like identifiers/secrets,",
+      "  an endpoint that behaves differently from its siblings, something the stack shouldn't expose?",
+      "- Form your OWN hypotheses from what you see and test them via the engine.",
+      "You may NOT close your task having only ticked the checklist. Do this free exploration pass over the",
+      "real data first; the floor guarantees coverage, this guarantees you actually hunted.",
     )
     return lines.join("\n")
   }
