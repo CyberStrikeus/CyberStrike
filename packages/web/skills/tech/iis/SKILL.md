@@ -8,6 +8,15 @@ tags: [iis, aspnet, dotnet, windows, config-deployment, info-disclosure]
 tech_stack: [iis, microsoft-iis, aspnet, asp.net, dotnet, windows-server]
 cwe_ids: [CWE-16, CWE-22, CWE-200, CWE-215, CWE-219, CWE-288, CWE-538, CWE-548]
 chains_with: [wstg-config-deploy, wstg-authorization, wstg-input-validation]
+# applies_to — MACHINE-READABLE applicability for the deterministic coverage floor (the floor-builder
+# reads THIS, not the prose "When this applies"). A (skill, endpoint) pair enters the floor only when
+# EVERY gate below passes. Absent gate = "any". See the schema spec in issue #94.
+applies_to:
+  tech: [iis, microsoft-iis, aspnet, dotnet]   # host stack fingerprint; absent = any stack
+  methods: []                                   # [] / absent = any method
+  endpoint: [any]                               # OR among listed shapes; [any]/absent = all endpoints
+  auth: any                                     # any | authenticated | anonymous
+  scope: host                                   # host | endpoint — IIS checks are host/root-level → run ONCE per host
 ---
 
 # Microsoft IIS / ASP.NET Testing
