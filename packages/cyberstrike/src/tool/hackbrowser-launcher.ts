@@ -134,8 +134,11 @@ export async function launchHackbrowser(opts: LauncherOptions): Promise<KickOffR
 
 /**
  * Stop a v2 hackbrowser run: close every browser CyberStrike spawned for the session
- * (orchestrator + role browsers) and mark the run completed. Returns true if a run was
+ * (orchestrator + role browsers) and mark the run stopped. Returns true if a run was
  * active, false otherwise.
+ *
+ * The phase is `stopped`, not `completed`: this is a teardown, so the crawl did not
+ * finish on its own terms and the sidebar must not read as "done exploring" (#114).
  */
 export function stopHackbrowser(sessionID: string): boolean {
   const run = v2Runs.get(sessionID)
@@ -146,12 +149,13 @@ export function stopHackbrowser(sessionID: string): boolean {
   log.info("stopHackbrowser: closed spawned browsers", { sessionID, closed })
   HackbrowserStatus.set(sessionID, {
     sessionID,
-    phase: "completed",
+    phase: "stopped",
     targetUrl: run.target,
     pagesExplored: 0,
     capturedEndpoints: 0,
     errors: [],
     startedAt: run.startedAt,
+    finishedAt: Date.now(),
   })
   return true
 }

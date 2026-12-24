@@ -869,7 +869,7 @@ export const useSessionCommands = (actions: SessionCommandContext) => {
       description: "Stop the active HackBrowser crawl",
       slash: "hackbrowser-stop",
       // Only while a crawl is live (phase starting/crawling), matching the TUI; disabled when
-      // completed/failed/none so it can't fire against a session with no active run.
+      // completed/stopped/failed/none so it can't fire against a session with no active run.
       disabled: !params.id || !["starting", "crawling"].includes(sync()?.data.session_hackbrowser_status?.[params.id]?.phase ?? ""),
       onSelect: async () => {
         const sessionID = params.id
