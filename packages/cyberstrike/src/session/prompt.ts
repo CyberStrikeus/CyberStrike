@@ -12,6 +12,9 @@ import { Provider } from "../provider/provider"
 import { type Tool as AITool, tool, jsonSchema, type ToolCallOptions, asSchema } from "ai"
 import type { JSONSchema7 } from "@ai-sdk/provider"
 import { SessionCompaction } from "./compaction"
+import { Goal } from "./goal"
+import * as GoalEval from "./goal-eval"
+import { Config } from "../config/config"
 import { Instance } from "../project/instance"
 import { Bus } from "../bus"
 import { ProviderTransform } from "../provider/transform"
@@ -279,6 +282,7 @@ export namespace SessionPrompt {
       try {
         stopHackbrowser(sessionID)
       } catch {}
+      Goal.pause(sessionID, "Interrupted by user")
     }
     const s = state()
     const match = s[sessionID]
@@ -327,6 +331,11 @@ export namespace SessionPrompt {
     let structuredOutput: unknown | undefined
 
     let step = 0
+    // Goal-mode bookkeeping: `continued` suppresses per-user-turn side effects
+    // (title/summary) on synthetic continuation turns; `ranTurn` lets the
+    // post-loop safety net distinguish "a turn ran" from an early no-op exit.
+    let continued = false
+    let ranTurn = false
     const session = await Session.get(sessionID)
     // Loop-termination Layer 2: one stuck-detector per subagent run (monologue rule).
     // Only observed for native subagents (gated below). `forceWrapUpNext` carries a
@@ -380,7 +389,7 @@ export namespace SessionPrompt {
       }
 
       step++
-      if (step === 1)
+      if (step === 1 && !continued)
         ensureTitle({
           session,
           modelID: lastUser.model.modelID,
@@ -740,7 +749,7 @@ export namespace SessionPrompt {
         if (structured) tools["StructuredOutput"] = structured
       }
 
-      if (step === 1) {
+      if (step === 1 && !continued) {
         SessionSummary.summarize({
           sessionID: sessionID,
           messageID: lastUser.id,
@@ -887,6 +896,7 @@ export namespace SessionPrompt {
         continue
       }
 
+      ranTurn = true
       const result = await processor.process({
         user: lastUser,
         agent,
@@ -967,6 +977,18 @@ export namespace SessionPrompt {
           break
         }
         await Session.updateMessage(processor.message)
+        const outcome = await goalAfterTurn({
+          session,
+          sessionID,
+          user: lastUser,
+          message: processor.message,
+          abort,
+        })
+        if (outcome === "continue") {
+          step = 0
+          continued = true
+          continue
+        }
         break
       }
 
@@ -1034,6 +1056,7 @@ export namespace SessionPrompt {
       }
       continue
     }
+    await goalPauseIfActive({ session, sessionID, abort, ranTurn })
     SessionCompaction.prune({ sessionID })
     for await (const item of MessageV2.stream(sessionID)) {
       if (item.info.role === "user") continue
@@ -2116,6 +2139,270 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       .optional(),
   })
   export type CommandInput = z.infer<typeof CommandInput>
+
+  async function goalNotice(input: { sessionID: string; text: string }): Promise<MessageV2.WithParts> {
+    const messages = await Session.messages({ sessionID: input.sessionID })
+    const lastUser = [...messages].reverse().find((m) => m.info.role === "user")?.info
+    const agent = (await lastAgent(input.sessionID)) ?? (await Agent.defaultAgent())
+    const model = await lastModel(input.sessionID)
+    const info = (await Session.updateMessage({
+      id: Identifier.ascending("message"),
+      role: "assistant",
+      parentID: lastUser?.id ?? input.sessionID,
+      sessionID: input.sessionID,
+      mode: agent,
+      agent,
+      path: { cwd: Instance.directory, root: Instance.worktree },
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      modelID: model.modelID,
+      providerID: model.providerID,
+      time: { created: Date.now(), completed: Date.now() },
+    })) as MessageV2.Assistant
+    const part = await Session.updatePart({
+      id: Identifier.ascending("part"),
+      messageID: info.id,
+      sessionID: input.sessionID,
+      type: "text",
+      synthetic: true,
+      text: input.text,
+      time: { start: Date.now(), end: Date.now() },
+    })
+    return { info, parts: [part] }
+  }
+
+  async function goalReply(input: CommandInput, text: string): Promise<MessageV2.WithParts> {
+    const result = await goalNotice({ sessionID: input.sessionID, text })
+    Bus.publish(Command.Event.Executed, {
+      name: input.command,
+      sessionID: input.sessionID,
+      arguments: input.arguments,
+      messageID: result.info.id,
+    })
+    return result
+  }
+
+  async function goalControl(
+    input: CommandInput,
+    action: Exclude<Goal.Action, { type: "set" }>,
+  ): Promise<MessageV2.WithParts> {
+    const session = await Session.get(input.sessionID)
+    if (session.parentID) return goalReply(input, "Goal mode is only available in top-level sessions.")
+
+    if (action.type === "status") return goalReply(input, Goal.describe(Goal.state(input.sessionID)))
+
+    if (action.type === "clear") {
+      const cleared = Goal.clear(input.sessionID)
+      if (!cleared) return goalReply(input, "No goal set.")
+      return goalReply(input, `Goal cleared: ${cleared.condition}`)
+    }
+
+    if (action.type === "pause") {
+      const current = Goal.state(input.sessionID)
+      if (!current) return goalReply(input, "No goal set.")
+      if (current.status !== "active") {
+        return goalReply(input, `Goal is not active (${current.status}): ${current.condition}`)
+      }
+      Goal.pause(input.sessionID, "Paused by user")
+      return goalReply(input, `Goal paused: ${current.condition}\nResume with /goal resume.`)
+    }
+
+    const current = Goal.state(input.sessionID)
+    if (!current) return goalReply(input, "No goal set.")
+    if (current.status === "active") return goalReply(input, `Goal is already active: ${current.condition}`)
+    if (current.status !== "paused" && current.status !== "limited") {
+      return goalReply(
+        input,
+        `Goal already ended (${current.status}): ${current.condition}\nSet a new goal with /goal <condition>.`,
+      )
+    }
+
+    const resumed = Goal.resume(input.sessionID)!
+    if (SessionStatus.get(input.sessionID).type !== "idle") {
+      return goalReply(input, `Goal resumed: ${resumed.condition}`)
+    }
+
+    const model = input.model ? Provider.parseModel(input.model) : await lastModel(input.sessionID)
+    const agent = input.agent ?? (await lastAgent(input.sessionID)) ?? (await Agent.defaultAgent())
+    const result = (await prompt({
+      sessionID: input.sessionID,
+      messageID: input.messageID,
+      model,
+      agent,
+      variant: input.variant,
+      parts: [
+        {
+          type: "text",
+          text: Goal.continuationPrompt(resumed.condition, "Resumed by the user."),
+          synthetic: true,
+        },
+      ],
+    })) as MessageV2.WithParts
+    Bus.publish(Command.Event.Executed, {
+      name: input.command,
+      sessionID: input.sessionID,
+      arguments: input.arguments,
+      messageID: result.info.id,
+    })
+    return result
+  }
+
+  async function goalAfterTurn(input: {
+    session: Session.Info
+    sessionID: string
+    user: MessageV2.User
+    message: MessageV2.Assistant
+    abort: AbortSignal
+  }): Promise<"continue" | "stop"> {
+    if (input.session.parentID) return "stop"
+    const current = Goal.state(input.sessionID)
+    if (!current || current.status !== "active") return "stop"
+    if (current.lastEvaluated === input.message.id) return "stop"
+
+    if (input.abort.aborted) {
+      Goal.pause(input.sessionID, "Interrupted")
+      return "stop"
+    }
+
+    if (input.message.stepCapped || input.message.stuckAborted) {
+      const reason = input.message.stepCapped
+        ? "Turn reached the agent step cap before the goal was met."
+        : "Turn was aborted by the stuck detector before the goal was met."
+      Goal.pause(input.sessionID, reason)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal paused: ${current.condition}\n${reason}\nResume with /goal resume.`,
+      })
+      return "stop"
+    }
+
+    const history = await MessageV2.filterCompacted(MessageV2.stream(input.sessionID))
+    let verdict: GoalEval.Verdict
+    try {
+      verdict = await GoalEval.evaluate({
+        condition: current.condition,
+        messages: history,
+        providerID: input.user.model.providerID,
+        modelID: input.user.model.modelID,
+        abort: input.abort,
+        turns: current.turns,
+        maxTurns: current.maxTurns,
+      })
+    } catch (e) {
+      if (input.abort.aborted) {
+        Goal.pause(input.sessionID, "Interrupted")
+        return "stop"
+      }
+      const reason = `Goal evaluation failed: ${e instanceof Error ? e.message : String(e)}`
+      log.warn("goal evaluation failed", { sessionID: input.sessionID, error: reason })
+      Goal.pause(input.sessionID, reason)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal paused: ${current.condition}\n${reason}\nResume with /goal resume.`,
+      })
+      return "stop"
+    }
+
+    const parts = await MessageV2.parts(input.message.id)
+    const decision = Goal.decide({
+      state: current,
+      verdict,
+      hasToolUse: parts.some((part) => part.type === "tool"),
+    })
+    const counts = { turns: decision.turns, noProgress: decision.noProgress, lastEvaluated: input.message.id }
+
+    if (decision.action === "complete") {
+      Goal.complete(input.sessionID, decision.reason, counts)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal achieved: ${current.condition}\n${decision.reason}`,
+      })
+      return "stop"
+    }
+    if (decision.action === "failed") {
+      Goal.fail(input.sessionID, decision.reason, counts)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal failed: ${current.condition}\n${decision.reason}`,
+      })
+      return "stop"
+    }
+    if (decision.action === "limited") {
+      Goal.limit(input.sessionID, decision.reason, counts)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal ended: ${current.condition}\n${decision.reason}`,
+      })
+      return "stop"
+    }
+    if (decision.action === "paused") {
+      Goal.pause(input.sessionID, decision.reason, counts)
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal paused: ${current.condition}\n${decision.reason}\nResume with /goal resume.`,
+      })
+      return "stop"
+    }
+
+    Goal.advance(input.sessionID, {
+      turns: decision.turns,
+      noProgress: decision.noProgress,
+      reason: decision.reason,
+      lastEvaluated: input.message.id,
+    })
+    const continuation = await Session.updateMessage({
+      id: Identifier.ascending("message"),
+      role: "user",
+      sessionID: input.sessionID,
+      time: { created: Date.now() },
+      agent: input.user.agent,
+      model: input.user.model,
+      variant: input.user.variant,
+    })
+    await Session.updatePart({
+      id: Identifier.ascending("part"),
+      messageID: continuation.id,
+      sessionID: input.sessionID,
+      type: "text",
+      synthetic: true,
+      text: Goal.continuationPrompt(current.condition, decision.reason),
+      time: { start: Date.now(), end: Date.now() },
+    })
+    return "continue"
+  }
+
+  async function goalPauseIfActive(input: {
+    session: Session.Info
+    sessionID: string
+    abort: AbortSignal
+    ranTurn: boolean
+  }) {
+    if (!input.ranTurn || input.session.parentID) return
+    const current = Goal.state(input.sessionID)
+    if (!current || current.status !== "active") return
+
+    let reason = input.abort.aborted ? "Interrupted" : "Turn ended before the goal was met"
+    if (!input.abort.aborted) {
+      for await (const item of MessageV2.stream(input.sessionID)) {
+        if (item.info.role !== "assistant") continue
+        const data = (item.info.error as { data?: { message?: unknown } } | undefined)?.data
+        if (typeof data?.message === "string" && data.message) reason = `Turn ended with error: ${data.message}`
+        else if (item.info.finish === "content-filter") reason = "Turn ended by the content filter"
+        else if (item.info.stepCapped) reason = "Turn reached the agent step cap before the goal was met."
+        else if (item.info.stuckAborted) reason = "Turn was aborted by the stuck detector before the goal was met."
+        break
+      }
+    }
+
+    const paused = Goal.pause(input.sessionID, reason)
+    if (paused?.status === "paused" && paused.lastReason === reason) {
+      await goalNotice({
+        sessionID: input.sessionID,
+        text: `Goal paused: ${current.condition}\n${reason}\nResume with /goal resume.`,
+      })
+    }
+  }
+
   const bashRegex = /!`([^`]+)`/g
   // Match [Image N] as single token, quoted strings, or non-space sequences
   const argsRegex = /(?:\[Image\s+\d+\]|"[^"]*"|'[^']*'|[^\s"']+)/gi
@@ -2130,52 +2417,74 @@ NOTE: At any point in time through this workflow you should feel free to ask the
   export async function command(input: CommandInput) {
     log.info("command", input)
     const command = await Command.get(input.command)
+    const goalAction = input.command === Command.Default.GOAL ? Goal.parse(input.arguments) : undefined
+    if (goalAction && goalAction.type !== "set") {
+      return goalControl(input, goalAction)
+    }
+
+    const goalCondition = goalAction?.type === "set" ? goalAction.condition : undefined
+    if (goalCondition) {
+      const session = await Session.get(input.sessionID)
+      if (session.parentID) return goalReply(input, "Goal mode is only available in top-level sessions.")
+      if (goalCondition.length > Goal.MAX_CONDITION_LENGTH) {
+        return goalReply(
+          input,
+          `Goal condition is too long (${goalCondition.length}/${Goal.MAX_CONDITION_LENGTH} characters).`,
+        )
+      }
+    }
+
     const agentName = command.agent ?? input.agent ?? (await Agent.defaultAgent())
 
-    const raw = input.arguments.match(argsRegex) ?? []
-    const args = raw.map((arg) => arg.replace(quoteTrimRegex, ""))
+    let template: string
+    if (goalCondition) {
+      template = goalCondition
+    } else {
+      const raw = input.arguments.match(argsRegex) ?? []
+      const args = raw.map((arg) => arg.replace(quoteTrimRegex, ""))
 
-    const templateCommand = await command.template
+      const templateCommand = await command.template
 
-    const placeholders = templateCommand.match(placeholderRegex) ?? []
-    let last = 0
-    for (const item of placeholders) {
-      const value = Number(item.slice(1))
-      if (value > last) last = value
+      const placeholders = templateCommand.match(placeholderRegex) ?? []
+      let last = 0
+      for (const item of placeholders) {
+        const value = Number(item.slice(1))
+        if (value > last) last = value
+      }
+
+      // Let the final placeholder swallow any extra arguments so prompts read naturally
+      const withArgs = templateCommand.replaceAll(placeholderRegex, (_, index) => {
+        const position = Number(index)
+        const argIndex = position - 1
+        if (argIndex >= args.length) return ""
+        if (position === last) return args.slice(argIndex).join(" ")
+        return args[argIndex]
+      })
+      const usesArgumentsPlaceholder = templateCommand.includes("$ARGUMENTS")
+      template = withArgs.replaceAll("$ARGUMENTS", input.arguments)
+
+      // If command doesn't explicitly handle arguments (no $N or $ARGUMENTS placeholders)
+      // but user provided arguments, append them to the template
+      if (placeholders.length === 0 && !usesArgumentsPlaceholder && input.arguments.trim()) {
+        template = template + "\n\n" + input.arguments
+      }
+
+      const shell = ConfigMarkdown.shell(template)
+      if (shell.length > 0) {
+        const results = await Promise.all(
+          shell.map(async ([, cmd]) => {
+            try {
+              return await $`${{ raw: cmd }}`.quiet().nothrow().text()
+            } catch (error) {
+              return `Error executing command: ${error instanceof Error ? error.message : String(error)}`
+            }
+          }),
+        )
+        let index = 0
+        template = template.replace(bashRegex, () => results[index++])
+      }
+      template = template.trim()
     }
-
-    // Let the final placeholder swallow any extra arguments so prompts read naturally
-    const withArgs = templateCommand.replaceAll(placeholderRegex, (_, index) => {
-      const position = Number(index)
-      const argIndex = position - 1
-      if (argIndex >= args.length) return ""
-      if (position === last) return args.slice(argIndex).join(" ")
-      return args[argIndex]
-    })
-    const usesArgumentsPlaceholder = templateCommand.includes("$ARGUMENTS")
-    let template = withArgs.replaceAll("$ARGUMENTS", input.arguments)
-
-    // If command doesn't explicitly handle arguments (no $N or $ARGUMENTS placeholders)
-    // but user provided arguments, append them to the template
-    if (placeholders.length === 0 && !usesArgumentsPlaceholder && input.arguments.trim()) {
-      template = template + "\n\n" + input.arguments
-    }
-
-    const shell = ConfigMarkdown.shell(template)
-    if (shell.length > 0) {
-      const results = await Promise.all(
-        shell.map(async ([, cmd]) => {
-          try {
-            return await $`${{ raw: cmd }}`.quiet().nothrow().text()
-          } catch (error) {
-            return `Error executing command: ${error instanceof Error ? error.message : String(error)}`
-          }
-        }),
-      )
-      let index = 0
-      template = template.replace(bashRegex, () => results[index++])
-    }
-    template = template.trim()
 
     const taskModel = await (async () => {
       if (command.model) {
@@ -2217,6 +2526,13 @@ NOTE: At any point in time through this workflow you should feel free to ask the
     }
 
     const templateParts = await resolvePromptParts(template)
+    if (goalCondition) {
+      templateParts.push({
+        type: "text",
+        text: Goal.initialDirective(goalCondition),
+        synthetic: true,
+      })
+    }
     const isSubtask = (agent.mode === "subagent" && command.subtask !== false) || command.subtask === true
     const parts = isSubtask
       ? [
@@ -2251,6 +2567,15 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       },
       { parts },
     )
+
+    if (goalCondition) {
+      const cfg = await Config.get()
+      Goal.set({
+        sessionID: input.sessionID,
+        condition: goalCondition,
+        maxTurns: cfg.goal?.max_turns ?? Goal.DEFAULT_MAX_TURNS,
+      })
+    }
 
     const result = (await prompt({
       sessionID: input.sessionID,
