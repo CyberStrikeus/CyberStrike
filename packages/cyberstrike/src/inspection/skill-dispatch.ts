@@ -82,7 +82,12 @@ export namespace SkillDispatch {
     return lines.join("\n")
   }
 
-  export type Job = { category: string; agent: string; prompt: string; units: SkillFloor.Unit[] }
+  export type Job = { category: string; agent: string; prompt: string; units: SkillFloor.Unit[]; inventorySize: number }
+
+  // Re-hunt threshold (#94): a category whose floor is unchanged is re-dispatched for active-hunt only once
+  // the captured traffic has grown by at least this many endpoints since it last ran — so each angle keeps
+  // up with an incremental crawl, but a settled corpus stops re-dispatching. 0/invalid falls back to 8.
+  const REHUNT_THRESHOLD = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_REHUNT_THRESHOLD) || 8)
   export type Spawn = (job: Job) => Promise<void>
   export type ResolveAgent = (category: string) => Promise<string | undefined>
 
@@ -94,7 +99,7 @@ export namespace SkillDispatch {
   // machinery out of the test. escalation-hunter is unaffected: it still runs last, over what these find.
   export async function dispatch(
     plan: Record<string, SkillFloor.Unit[]>,
-    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number; methodology?: { name: string; description: string }[] },
+    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number; methodology?: { name: string; description: string }[]; inventorySize?: number },
   ): Promise<{ dispatched: string[]; noAgent: string[] }> {
     const jobs: Job[] = []
     const noAgent: string[] = []
@@ -107,7 +112,7 @@ export namespace SkillDispatch {
         noAgent.push(category)
         continue
       }
-      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []), units })
+      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []), units, inventorySize: opts.inventorySize ?? 0 })
     }
     const dispatched: string[] = []
     let next = 0
@@ -138,15 +143,21 @@ export namespace SkillDispatch {
     // ingest-settle, which can be before any skill-tool use has lazily built it — so without this the
     // floor is empty and nothing dispatches. ensureBuilt is idempotent (no-op once built).
     await SkillIndex.ensureBuilt()
-    const floor = planFor(opts.sessionID) // categories WITH outstanding floor units
+    const invSize = SkillInventory.inventory(opts.sessionID).length
+    const floor = planFor(opts.sessionID) // categories WITH outstanding floor units (re-dispatch on new units)
     const toDispatch: Record<string, SkillFloor.Unit[]> = { ...floor }
     if (opts.categories) {
-      const ran = SkillCoverage.ranCategories(opts.sessionID)
+      // Every agent-backed category hunts its angle; skill-less ones carry an empty floor. Re-dispatch
+      // active-hunt when the traffic has GROWN past the category's last-run watermark (incremental; settles
+      // when the crawl stops) rather than a hard one-shot — the floor filling up over time (#10) then makes
+      // this the common path as every category gains units.
+      const marks = SkillCoverage.categoryWatermarks(opts.sessionID)
       for (const c of await opts.categories()) {
         if (c in toDispatch) continue // already queued with outstanding floor units
-        if (!ran.has(c)) toDispatch[c] = [] // never ran this session → dispatch active-hunt-only (empty floor)
+        const last = marks.get(c)
+        if (last === undefined || invSize - last >= REHUNT_THRESHOLD) toDispatch[c] = []
       }
     }
-    return dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs() })
+    return dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs(), inventorySize: invSize })
   }
 }

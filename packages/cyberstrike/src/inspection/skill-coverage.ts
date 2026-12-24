@@ -89,6 +89,24 @@ export namespace SkillCoverage {
     return new Set(rows.map((r) => r.category))
   }
 
+  // The sentinel the runner writes per category pass is skill "__ran__", carrying the inventory size at
+  // run time in `outcome`. This returns category → that watermark, so the runner can RE-dispatch a
+  // category's active-hunt once the captured traffic has grown past it (incremental re-hunt that settles
+  // when the crawl stops) instead of a hard one-shot (#94).
+  export const RAN_SENTINEL = "__ran__"
+  export function categoryWatermarks(sessionID: string): Map<string, number> {
+    const rows = Database.use((db) =>
+      db
+        .select({ category: SkillCoverageTable.category, outcome: SkillCoverageTable.outcome })
+        .from(SkillCoverageTable)
+        .where(and(eq(SkillCoverageTable.session_id, sessionID), eq(SkillCoverageTable.skill, RAN_SENTINEL)))
+        .all(),
+    )
+    const out = new Map<string, number>()
+    for (const r of rows) out.set(r.category, Number(r.outcome) || 0)
+    return out
+  }
+
   // Full per-skill coverage report for a session.
   export function all(sessionID: string) {
     return Database.use((db) =>
