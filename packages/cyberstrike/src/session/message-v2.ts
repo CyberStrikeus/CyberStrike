@@ -735,13 +735,30 @@ export namespace MessageV2 {
 
     const tools = Object.fromEntries(Array.from(toolNames).map((toolName) => [toolName, { toModelOutput }]))
 
-    return await convertToModelMessages(
+    const messages = await convertToModelMessages(
       result.filter((msg) => msg.parts.length > 0 && msg.parts.some((part) => part.type !== "step-start")),
       {
         //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
         tools,
       },
     )
+    // Anthropic rejects a request whose FINAL assistant message content ends with trailing whitespace
+    // ("final assistant content cannot end with trailing whitespace"). This happens in agentic loops when
+    // the last message is a resumed/prefill assistant turn whose last text block ends in a space/newline.
+    // Trim the final text block (drop it if it becomes empty) so the request is always accepted.
+    const last = messages[messages.length - 1]
+    if (last?.role === "assistant") {
+      if (typeof last.content === "string") last.content = last.content.trimEnd()
+      else if (Array.isArray(last.content))
+        for (let i = last.content.length - 1; i >= 0; i--) {
+          const part = last.content[i]
+          if (part?.type !== "text") continue
+          part.text = part.text.trimEnd()
+          if (part.text === "") last.content.splice(i, 1)
+          break
+        }
+    }
+    return messages
   }
 
   export const stream = fn(Identifier.schema("session"), async function* (sessionID) {
