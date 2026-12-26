@@ -54,6 +54,7 @@ export namespace Command {
   export const Default = {
     INIT: "init",
     REVIEW: "review",
+    GOAL: "goal",
   } as const
 
   const state = Instance.state(async () => {
@@ -79,9 +80,22 @@ export namespace Command {
         subtask: true,
         hints: hints(PROMPT_REVIEW),
       },
+      [Default.GOAL]: {
+        name: Default.GOAL,
+        description: "work toward a completion condition until met (status|pause|resume|clear)",
+        source: "command",
+        get template() {
+          return "$ARGUMENTS"
+        },
+        hints: ["$ARGUMENTS"],
+      },
     }
 
+    // `/goal` has dedicated runtime semantics and cannot be overridden by config/MCP.
+    const reserved = new Set<string>([Default.GOAL])
+
     for (const [name, command] of Object.entries(cfg.command ?? {})) {
+      if (reserved.has(name)) continue
       result[name] = {
         name,
         agent: command.agent,
@@ -96,6 +110,7 @@ export namespace Command {
       }
     }
     for (const [name, prompt] of Object.entries(await MCP.prompts())) {
+      if (reserved.has(name)) continue
       result[name] = {
         name,
         source: "mcp",

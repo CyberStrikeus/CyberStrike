@@ -4,6 +4,7 @@ export {
   MessageTable,
   PartTable,
   TodoTable,
+  GoalTable,
   VulnerabilityTable,
   PermissionTable,
   RequestTable,

@@ -23,6 +23,7 @@ import { useSDK } from "@tui/context/sdk"
 import { Binary } from "@cyberstrike-io/util/binary"
 import { createSimpleContext } from "./helper"
 import type { Snapshot } from "@/snapshot"
+import type { Goal } from "@/session/goal"
 import { useExit } from "./exit"
 import { useArgs } from "./args"
 import { batch, onMount } from "solid-js"
@@ -112,6 +113,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       }
       todo: {
         [sessionID: string]: Todo[]
+      }
+      goal: {
+        [sessionID: string]: Goal.Info | null
       }
       vulnerability: {
         [sessionID: string]: Array<{
@@ -250,6 +254,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       request_observation: {},
       session_diff: {},
       todo: {},
+      goal: {},
       vulnerability: {},
       request: {},
       web_credential: {},
@@ -597,6 +602,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
 
       const raw = event as { type: string; properties: Record<string, any> }
       switch (raw.type) {
+        case "goal.updated":
+          setStore("goal", raw.properties.sessionID, (raw.properties.goal ?? null) as Goal.Info | null)
+          break
         case "session.queue.status":
           setStore("session_queue_status", raw.properties.sessionID, raw.properties.status)
           break
@@ -791,10 +799,11 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
         async sync(sessionID: string) {
           if (fullSyncedSessions.has(sessionID)) return
           const http = (sdk.client as any).client as { get: (opts: { url: string }) => Promise<{ data?: any }> }
-          const [session, messages, todo, diff, vuln, req, wCred, wRole, wObj, wFunc, wRetest, wJs, iLifecycle] = await Promise.all([
+          const [session, messages, todo, goal, diff, vuln, req, wCred, wRole, wObj, wFunc, wRetest, wJs, iLifecycle] = await Promise.all([
             sdk.client.session.get({ sessionID }, { throwOnError: true }),
             sdk.client.session.messages({ sessionID }),
             sdk.client.session.todo({ sessionID }),
+            http.get({ url: `/session/${sessionID}/goal` }).catch(() => ({ data: null })),
             sdk.client.session.diff({ sessionID }),
             sdk.client.session.vulnerability({ sessionID }).catch(() => ({ data: [] })),
             sdk.client.session.request({ sessionID }).catch(() => ({ data: [] })),
@@ -812,6 +821,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
               if (match.found) draft.session[match.index] = session.data!
               if (!match.found) draft.session.splice(match.index, 0, session.data!)
               draft.todo[sessionID] = todo.data ?? []
+              draft.goal[sessionID] = goal?.data ?? null
               draft.vulnerability[sessionID] = (vuln?.data ?? []) as any
               draft.request[sessionID] = (req?.data ?? []) as any
               draft.web_credential[sessionID] = wCred?.data ?? []
