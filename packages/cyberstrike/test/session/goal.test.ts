@@ -104,8 +104,8 @@ function textResponse(text: string) {
   )
 }
 
-function toolCallResponse(verdict: GoalEval.Verdict) {
-  const args = JSON.stringify(verdict)
+function toolInvocationResponse(tool: string, input: unknown, callID = "call_1") {
+  const args = JSON.stringify(input)
   return new Response(
     createEventStream(
       [
@@ -120,9 +120,9 @@ function toolCallResponse(verdict: GoalEval.Verdict) {
                 tool_calls: [
                   {
                     index: 0,
-                    id: "call_1",
+                    id: callID,
                     type: "function",
-                    function: { name: "evaluate_goal", arguments: args },
+                    function: { name: tool, arguments: args },
                   },
                 ],
               },
@@ -140,6 +140,10 @@ function toolCallResponse(verdict: GoalEval.Verdict) {
     ),
     { status: 200, headers: { "Content-Type": "text/event-stream" } },
   )
+}
+
+function toolCallResponse(verdict: GoalEval.Verdict) {
+  return toolInvocationResponse("evaluate_goal", verdict)
 }
 
 function userMessage(id: string, text: string): MessageV2.WithParts {
@@ -640,6 +644,84 @@ describe("/goal command", () => {
         )
         expect(notice).toBeDefined()
 
+        await Session.remove(session.id)
+      },
+    })
+  })
+
+  test("counts tool use from earlier steps of the turn, not just the final text answer", async () => {
+    const server = state.server
+    if (!server) throw new Error("Server not initialized")
+    const providerID = "alibaba"
+    const modelID = "qwen-plus"
+    let mainRequests = 0
+    let evaluatorRequests = 0
+    state.handler = (url, body) => {
+      if (!url.pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 })
+      const tools = JSON.stringify(body.tools ?? {})
+      if (tools.includes("evaluate_goal")) {
+        evaluatorRequests++
+        return toolCallResponse(
+          evaluatorRequests < 4
+            ? { verdict: "not_met", reason: `Not done yet (${evaluatorRequests}).` }
+            : { verdict: "met", reason: "Finished on turn 4." },
+        )
+      }
+      const list = Array.isArray(body.tools) ? body.tools : []
+      if (list.length === 0) return textResponse("ok")
+      mainRequests++
+      // Every turn: call a tool, then finish the turn with a plain-text answer.
+      if (mainRequests % 2 === 1) {
+        return toolInvocationResponse("list", { path: "." }, `call_${mainRequests}`)
+      }
+      return textResponse(`Finished work for turn ${mainRequests / 2}.`)
+    }
+
+    await using tmp = await tmpdir({
+      git: true,
+      init: async (dir) => {
+        await Bun.write(
+          path.join(dir, "cyberstrike.json"),
+          JSON.stringify({
+            $schema: "https://cyberstrike.io/config.json",
+            enabled_providers: [providerID],
+            provider: {
+              [providerID]: {
+                options: {
+                  apiKey: "test-key",
+                  baseURL: `${server.url.origin}/v1`,
+                },
+              },
+            },
+          }),
+        )
+      },
+    })
+
+    await Instance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const session = await Session.create({})
+        await SessionPrompt.command({
+          sessionID: session.id,
+          command: "goal",
+          arguments: "all tests pass",
+          agent: "cyberstrike",
+          model: `${providerID}/${modelID}`,
+        })
+
+        // Without counting earlier tool steps this paused at turn 3 (no-progress guard).
+        expect(mainRequests).toBe(8)
+        expect(evaluatorRequests).toBe(4)
+        expect(Goal.get(session.id)).toMatchObject({
+          condition: "all tests pass",
+          status: "complete",
+          turns: 4,
+          lastReason: "Finished on turn 4.",
+        })
+
+        // Let the fire-and-forget session title/summary task settle before deleting the session.
+        await Bun.sleep(200)
         await Session.remove(session.id)
       },
     })

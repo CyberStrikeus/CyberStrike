@@ -2303,11 +2303,18 @@ NOTE: At any point in time through this workflow you should feel free to ask the
       return "stop"
     }
 
-    const parts = await MessageV2.parts(input.message.id)
+    // A "turn" spans every assistant step between the user/continuation message and the final
+    // text answer. Checking only the final assistant message misses all the tool calls that
+    // happened earlier in the turn (the final message is text-only by definition), so every
+    // turn looked tool-less and the no-progress guard paused after 3 turns.
+    const turnStart = history.findIndex((m) => m.info.id === input.user.id)
+    const turnMessages = turnStart >= 0 ? history.slice(turnStart + 1) : []
     const decision = Goal.decide({
       state: current,
       verdict,
-      hasToolUse: parts.some((part) => part.type === "tool"),
+      hasToolUse: turnMessages.some(
+        (m) => m.info.role === "assistant" && m.parts.some((part) => part.type === "tool"),
+      ),
     })
     const counts = { turns: decision.turns, noProgress: decision.noProgress, lastEvaluated: input.message.id }
 
