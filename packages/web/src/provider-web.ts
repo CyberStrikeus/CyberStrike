@@ -319,7 +319,11 @@ function buildSpecDefs(): SpecDef[] {
       permissions: mergePermissions(VULN_BASE_PERMISSIONS, {
         ...VORTEX_READ_PERMISSIONS,
         vortex_inject_points: "allow",
-        vortex_probe: "allow",
+        // vortex_probe (whole-session, sequential, rate-limited active probe) is intentionally NOT granted:
+        // under skill-driven dispatch the input-validation agent led with it and stalled for minutes on the
+        // full inject-point sweep, never loading its per-skill checklist (sqli/xss/ssrf/ssti/path-traversal/
+        // command-injection). The other specialists have no vortex_probe and work their skills per-endpoint
+        // with inject_probe + http_replay — dropping it here aligns input-validation with them (#94).
         inject_probe: "allow",
       }),
     },
