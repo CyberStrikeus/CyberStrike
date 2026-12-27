@@ -63,3 +63,29 @@ export const SkillCoverageTable = sqliteTable(
     index("skill_coverage_status_idx").on(table.session_id, table.status),
   ],
 )
+
+// Target intelligence profile (#94, issue 3): one row per engagement — a proactive, LLM-built picture of
+// WHAT this target is (domain, org, what the app does) and the business-logic the specialists should
+// expect. Built once per engagement by the profiler pass from the captured traffic, stored here (not
+// recomputed), and injected into every specialist's dispatch brief so each hunt is grounded in the app's
+// purpose rather than only its endpoint shapes.
+export const TargetProfileTable = sqliteTable(
+  "target_profile",
+  {
+    id: text().primaryKey(),
+    session_id: text()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    domain: text(), // primary host/domain the profile is about
+    company: text(), // the organization behind it, as far as the traffic reveals
+    app_type: text(), // e.g. "fund-management portal", "B2B SaaS admin", "e-commerce checkout"
+    summary: text(), // one-paragraph plain-language account of what this application does
+    functions: text({ mode: "json" }).$type<string[]>(), // primary user-facing functions (from menus/nav/flows)
+    hypotheses: text({ mode: "json" }).$type<string[]>(), // business-logic abuse hypotheses to seed the hunt
+    sensitive_areas: text({ mode: "json" }).$type<string[]>(), // money/PII/privileged areas worth focus
+    confidence: text(), // "high" | "medium" | "low"
+    built_by: text(), // profiler agent name
+    ...Timestamps,
+  },
+  (table) => [uniqueIndex("target_profile_session_idx").on(table.session_id)],
+)

@@ -88,6 +88,7 @@ const VULN_BASE_PERMISSIONS: Record<string, PermissionRule> = {
   oob_check: "allow",
   triage_vulnerability: "allow",
   add_intel: "allow",
+  set_target_profile: "allow",
   update_vrt_check: "allow",
   record_coverage_note: "allow",
   get_coverage_notes: "allow",

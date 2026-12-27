@@ -1,6 +1,7 @@
 import { SkillFloor } from "./skill-floor"
 import { SkillCoverage } from "./skill-coverage"
 import { SkillInventory } from "./skill-inventory"
+import { TargetProfile } from "./target-profile"
 import { SkillIndex } from "@/skill/index-engine"
 
 // Skill-driven dispatch PLANNING (#94): compose the coverage floor (applies_to × inventory), drop
@@ -28,7 +29,12 @@ export namespace SkillDispatch {
   // The dispatch prompt for one WSTG category agent, carrying its MANDATORY checklist (the outstanding
   // coverage units). The agent orients from traffic, pulls each skill, works the checks via Vortex, and
   // records coverage per unit. No signal is involved — the floor IS the work.
-  export function prompt(category: string, units: SkillFloor.Unit[], methodology: { name: string; description: string }[] = []): string {
+  export function prompt(
+    category: string,
+    units: SkillFloor.Unit[],
+    methodology: { name: string; description: string }[] = [],
+    profileBrief = "",
+  ): string {
     const bySkill: Record<string, SkillFloor.Unit[]> = {}
     for (const u of units) (bySkill[u.skill] ??= []).push(u)
 
@@ -36,6 +42,10 @@ export namespace SkillDispatch {
       `You are the \`${category}\` WSTG specialist for this engagement.`,
       "",
     ]
+    // Target intelligence (#94 issue 3): what the application IS, built once per engagement by the
+    // profiler pass. Prepended before the checklist so every hunt reasons from the app's purpose and
+    // business-logic, not only its endpoint shapes. Empty until the profiler has run (first pass).
+    if (profileBrief) lines.push(profileBrief, "")
     if (methodology.length) {
       lines.push(
         "## First — load and follow the hunt methodology (do NOT work the checklist in isolation):",
@@ -102,7 +112,7 @@ export namespace SkillDispatch {
   // machinery out of the test. escalation-hunter is unaffected: it still runs last, over what these find.
   export async function dispatch(
     plan: Record<string, SkillFloor.Unit[]>,
-    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number; methodology?: { name: string; description: string }[]; inventorySize?: number },
+    opts: { resolveAgent: ResolveAgent; spawn: Spawn; concurrency?: number; methodology?: { name: string; description: string }[]; inventorySize?: number; profileBrief?: string },
   ): Promise<{ dispatched: string[]; noAgent: string[] }> {
     const jobs: Job[] = []
     const noAgent: string[] = []
@@ -115,7 +125,7 @@ export namespace SkillDispatch {
         noAgent.push(category)
         continue
       }
-      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? []), units, inventorySize: opts.inventorySize ?? 0 })
+      jobs.push({ category, agent, prompt: prompt(category, units, opts.methodology ?? [], opts.profileBrief ?? ""), units, inventorySize: opts.inventorySize ?? 0 })
     }
     const dispatched: string[] = []
     let next = 0
@@ -161,7 +171,7 @@ export namespace SkillDispatch {
         if (last === undefined || invSize - last >= REHUNT_THRESHOLD) toDispatch[c] = []
       }
     }
-    const result = await dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs(), inventorySize: invSize })
+    const result = await dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs(), inventorySize: invSize, profileBrief: TargetProfile.brief(opts.sessionID) })
     const plan = Object.fromEntries(Object.entries(toDispatch).map(([c, u]) => [c, u.length]))
     return { ...result, plan, invSize }
   }

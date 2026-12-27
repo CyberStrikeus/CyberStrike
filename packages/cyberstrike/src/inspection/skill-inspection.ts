@@ -5,6 +5,8 @@ import { SessionPrompt } from "@/session/prompt"
 import { InspectionTranscript } from "./transcript"
 import { SkillDispatch } from "./skill-dispatch"
 import { SkillCoverage } from "./skill-coverage"
+import { SkillInventory } from "./skill-inventory"
+import { TargetProfile } from "./target-profile"
 import { SkillDispatchLog } from "./skill-dispatch-log"
 import { resolveSpecialistAgent, allSpecialistCategories } from "./web-router"
 
@@ -25,6 +27,30 @@ const CONCURRENCY = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_CO
 // Floor-completeness cap (#13): a floor unit the agent never records coverage for re-dispatches each pass;
 // after this many it is given up (not_applicable) so a persistently-skipped unit can't re-dispatch forever.
 const MAX_UNIT_ATTEMPTS = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_UNIT_ATTEMPTS) || 3)
+// Target-profiling pass ceiling (#94 issue 3): the one-time intelligence agent is cancelled past this.
+const PROFILE_TIMEOUT_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_PROFILE_TIMEOUT_MS) || 600_000)
+
+// The one-time target-profiling brief. A recon/intelligence pass (NOT vuln testing) that reads the
+// captured traffic and records WHAT the application is, so every later specialist hunts grounded in the
+// app's purpose and business-logic rather than only its endpoint shapes (#94 issue 3).
+const PROFILER_PROMPT = [
+  "You are performing a one-time TARGET PROFILING pass for this engagement — reconnaissance and",
+  "intelligence, NOT vulnerability testing. Your job is to understand WHAT this application is so every",
+  "specialist that runs after you hunts with real context instead of guessing from endpoint shapes.",
+  "",
+  "Review the captured traffic to build that picture:",
+  "- `vortex_query` the corpus — requests/responses, page titles, navigation/menu/sidebar labels, forms,",
+  "  parameters, the host/domain, any branding or organization names, error text.",
+  "- `web_get_session_context` for the stack, roles, and auth shape.",
+  "",
+  "From the evidence, work out: what kind of application this is, the organization behind it, what it does",
+  "and who uses it, its primary user-facing functions, which business-logic flows an attacker would abuse,",
+  "and which areas handle money / PII / privileged actions.",
+  "",
+  "Then call `set_target_profile` EXACTLY ONCE with what you found. Base every field on evidence in the",
+  "traffic — omit a field rather than guess. Do NOT test for vulnerabilities and do NOT record coverage;",
+  "this is the intelligence pass the whole engagement builds on.",
+].join("\n")
 
 type Model = Awaited<ReturnType<typeof SessionPrompt.lastModel>>
 
@@ -78,6 +104,9 @@ export class SkillInspectionRunner {
       do {
         this.dirty = false
         const model = await SessionPrompt.lastModel(this.sessionID)
+        // One-time target profiling (#94 issue 3): build the engagement's intelligence profile before the
+        // first dispatch so every specialist brief carries it. Guarded inside — a no-op once built.
+        await this.profile(model)
         const r = await SkillDispatch.run({
           sessionID: this.sessionID,
           concurrency: CONCURRENCY,
@@ -149,6 +178,37 @@ export class SkillInspectionRunner {
       void InspectionTranscript.completeDispatch(child.id, "failed")
       log.warn("skill specialist errored", { sessionID: this.sessionID, category: job.category, err: String(e) })
       SkillDispatchLog.record(this.sessionID, "complete", { category: job.category, outcome: "failed", err: String(e).slice(0, 160) })
+    }
+  }
+
+  // One-time target-profiling pass (#94 issue 3). Spawns the info-gathering specialist with the profiler
+  // brief to read the captured traffic and record what the application IS (set_target_profile → store),
+  // which SkillDispatch then injects into every specialist's brief. Guarded: a no-op once the engagement
+  // has a profile, and skipped while there is no traffic to profile. Awaited by run() so the FIRST
+  // dispatch already carries the profile; a failure/timeout is non-fatal (the brief degrades to no profile).
+  private async profile(model: Model): Promise<void> {
+    if (TargetProfile.has(this.sessionID)) return
+    if (SkillInventory.inventory(this.sessionID).length === 0) return
+    const agent = await resolveSpecialistAgent("info-gathering")
+    if (!agent) return
+    const child = await Session.create({ parentID: this.sessionID, title: `Profile target (@${agent})` })
+    await InspectionTranscript.recordDispatch({ sessionID: this.sessionID, childSessionID: child.id, agent, label: "target-profile", model })
+    SkillDispatchLog.record(this.sessionID, "profile-start", { agent, child: child.id })
+    const run = SessionPrompt.prompt({ sessionID: child.id, agent, model, parts: [{ type: "text", text: PROFILER_PROMPT }] })
+    run.catch(() => {})
+    try {
+      if (PROFILE_TIMEOUT_MS <= 0) await run
+      else
+        await withTimeout(run, PROFILE_TIMEOUT_MS, () => {
+          log.warn("target profiler timed out — cancelling child", { child: child.id, sessionID: this.sessionID })
+          SessionPrompt.cancel(child.id)
+        })
+      void InspectionTranscript.completeDispatch(child.id, "examined")
+      SkillDispatchLog.record(this.sessionID, "profile-done", { built: TargetProfile.has(this.sessionID), child: child.id })
+    } catch (e) {
+      void InspectionTranscript.completeDispatch(child.id, "failed")
+      log.warn("target profiler errored", { sessionID: this.sessionID, err: String(e) })
+      SkillDispatchLog.record(this.sessionID, "profile-done", { built: TargetProfile.has(this.sessionID), err: String(e).slice(0, 160) })
     }
   }
 
