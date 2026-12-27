@@ -15,7 +15,12 @@ const DEBOUNCE_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_DE
 // Per-specialist ceiling — a category agent that hasn't finished in this long is cancelled; its units
 // stay un-recorded in SkillCoverage and are re-dispatched next pass (the coverage guarantee holds).
 const DISPATCH_TIMEOUT_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_TIMEOUT_MS) || 1_800_000)
-const CONCURRENCY = Math.max(1, Number(process.env.CYBERSTRIKE_INSPECTION_CONCURRENCY) || 3)
+// Skill-driven fans out ~13 category agents, each with its own tool-loop — far more concurrent LLM load
+// than the signal dispatcher's per-endpoint model. It therefore gets its OWN conservative concurrency
+// (default 3) instead of inheriting CYBERSTRIKE_INSPECTION_CONCURRENCY (often tuned to 8 for speed), so a
+// pass doesn't burst past the provider's req/token-per-minute limit → rate_limit_error. Override with
+// CYBERSTRIKE_SKILL_DISPATCH_CONCURRENCY (lower it further, e.g. 2, on a tight tier).
+const CONCURRENCY = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_CONCURRENCY) || 3)
 
 type Model = Awaited<ReturnType<typeof SessionPrompt.lastModel>>
 
