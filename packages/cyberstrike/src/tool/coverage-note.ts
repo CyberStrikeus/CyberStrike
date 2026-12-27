@@ -6,6 +6,8 @@ import { Todo } from "../session/todo"
 import { SkillUse } from "../session/web/skill-use"
 import { WebInspect } from "../session/web/web-inspect"
 import { resolveProvider } from "@/cloud/provider-registry"
+import { SkillCoverage } from "../inspection/skill-coverage"
+import { SkillIndex } from "../skill/index-engine"
 
 // The set of web WSTG specialist agent names — the hypothesis gate applies only to them (other domains'
 // specialists keep their own flow). Cached; the web provider registers these.
@@ -86,6 +88,15 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
           "later agents' prompts on every request, so keep it brief: techniques tried · result · key gap.",
       ),
     request_id: z.string().optional().describe("Optional: the request/target id you were testing, for traceability."),
+    skill: z
+      .string()
+      .optional()
+      .describe(
+        "The skill-driven FLOOR unit you are closing: the exact skill name from your MANDATORY checklist " +
+          "(e.g. broken-access-control, xss-cross-site-scripting). Set this for EACH checklist skill+asset " +
+          "you work — it marks that floor unit covered. A unit you never record stays outstanding and is " +
+          "re-dispatched until done, so coverage reflects what you ACTUALLY tested, not that you stopped.",
+      ),
   }),
   async execute(params, ctx) {
     // Hypothesis gate: web specialists must work a todo list of hypotheses before closing a cell.
@@ -110,6 +121,20 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
     // Testing this request's endpoint closes any pending retests queued for it, so the
     // retest queue drains as coverage accrues (deterministic completion, plan A).
     if (params.request_id) WebInspect.completeForRequest(Session.root(ctx.sessionID), params.request_id)
+    // Skill-driven floor completeness (#94/#13): mark THIS floor unit covered in skill_coverage — keyed
+    // by (skill, target), so coverage counts only units the agent actually recorded, not a blanket
+    // on-completion mark. Units never recorded stay outstanding → re-dispatched. Skill's category comes
+    // from the index; skipped silently if the skill isn't an indexed floor skill (plain CoverageNote only).
+    if (params.skill) {
+      const cat = SkillIndex.get(params.skill)?.category
+      if (cat)
+        SkillCoverage.record(
+          Session.root(ctx.sessionID),
+          { skill: params.skill, category: cat, scope: params.scope === "wide" ? "host" : "endpoint", target: params.asset, host: params.asset },
+          "tested",
+          { by: ctx.agent, outcome: params.note?.slice(0, 200) },
+        )
+    }
     return {
       title: `Coverage: ${params.class} @ ${params.asset} (${params.scope})`,
       output: `Recorded — ${params.class} on ${params.asset} can be skipped${params.scope === "wide" ? " across this origin" : ""}. (${rec.id})`,

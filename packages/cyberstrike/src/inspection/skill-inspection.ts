@@ -21,6 +21,9 @@ const DISPATCH_TIMEOUT_MS = Math.max(0, Number(process.env.CYBERSTRIKE_SKILL_DIS
 // pass doesn't burst past the provider's req/token-per-minute limit → rate_limit_error. Override with
 // CYBERSTRIKE_SKILL_DISPATCH_CONCURRENCY (lower it further, e.g. 2, on a tight tier).
 const CONCURRENCY = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_DISPATCH_CONCURRENCY) || 3)
+// Floor-completeness cap (#13): a floor unit the agent never records coverage for re-dispatches each pass;
+// after this many it is given up (not_applicable) so a persistently-skipped unit can't re-dispatch forever.
+const MAX_UNIT_ATTEMPTS = Math.max(1, Number(process.env.CYBERSTRIKE_SKILL_UNIT_ATTEMPTS) || 3)
 
 type Model = Awaited<ReturnType<typeof SessionPrompt.lastModel>>
 
@@ -34,6 +37,10 @@ export class SkillInspectionRunner {
   private running = false
   private dirty = false
   private timer: ReturnType<typeof setTimeout> | undefined
+  // Per-unit dispatch attempts (#13 floor completeness). A floor unit the agent did NOT record coverage
+  // for stays outstanding and re-dispatches; this caps that so a unit the agent persistently skips is
+  // eventually given up (marked not_applicable) instead of re-dispatching on every ingest-settle forever.
+  private attempts = new Map<string, number>()
   // Fired after a pass's specialists all finish — the seam web-bridge uses to kick triage + escalation,
   // exactly as the signal dispatcher's onDrain did.
   onDrain: () => void = () => {}
@@ -104,11 +111,26 @@ export class SkillInspectionRunner {
           SessionPrompt.cancel(child.id)
         })
       void InspectionTranscript.completeDispatch(child.id, "examined")
-      // Mark this category's dispatched units covered so planFor's incremental dedup (SkillCoverage.
-      // doneKeys) skips them next pass — mirrors the signal dispatcher marking a queue item examined
-      // once its specialist finished. Coarse by design (per-unit the agent tested or ruled out within
-      // the pass); the agent's own record_coverage_note still feeds the richer per-class prompt memory.
-      for (const u of job.units) SkillCoverage.record(this.sessionID, u, "tested", { by: job.agent })
+      // Floor completeness (#13) — do NOT blanket-mark the units tested. The agent's own
+      // record_coverage_note(skill, asset) is what marks each floor unit covered, so skill_coverage counts
+      // only what it ACTUALLY tested (no more "5 of 40, done"). Here we reconcile the units it did NOT
+      // record: bump each one's attempt count, and past MAX_UNIT_ATTEMPTS give it up (not_applicable) so a
+      // persistently-skipped unit stops re-dispatching. Units neither recorded nor capped stay outstanding
+      // → re-dispatched next pass until the agent genuinely covers (or the cap retires) them.
+      const done = SkillCoverage.doneKeys(this.sessionID)
+      for (const u of job.units) {
+        const key = SkillCoverage.key(u)
+        if (done.has(key)) {
+          this.attempts.delete(key)
+          continue
+        }
+        const n = (this.attempts.get(key) ?? 0) + 1
+        this.attempts.set(key, n)
+        if (n >= MAX_UNIT_ATTEMPTS) {
+          SkillCoverage.record(this.sessionID, u, "not_applicable", { by: "floor-cap", outcome: `not recorded after ${n} dispatches` })
+          this.attempts.delete(key)
+        }
+      }
       // Per-category sentinel carrying the inventory size at run time (outcome) as the re-hunt watermark:
       // a skill-less category records that it ran this session, and is re-dispatched only once the captured
       // traffic grows past this watermark (SkillDispatch re-hunt threshold), not every ingest-settle (#94).
