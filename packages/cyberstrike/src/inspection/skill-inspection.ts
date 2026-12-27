@@ -5,6 +5,7 @@ import { SessionPrompt } from "@/session/prompt"
 import { InspectionTranscript } from "./transcript"
 import { SkillDispatch } from "./skill-dispatch"
 import { SkillCoverage } from "./skill-coverage"
+import { SkillDispatchLog } from "./skill-dispatch-log"
 import { resolveSpecialistAgent, allSpecialistCategories } from "./web-router"
 
 const log = Log.create({ service: "skill-inspection-runner" })
@@ -85,9 +86,9 @@ export class SkillInspectionRunner {
           spawn: (job) => this.spawn(job, model),
         }).catch((e) => {
           log.warn("skill dispatch pass failed", { sessionID: this.sessionID, err: String(e) })
-          return { dispatched: [] as string[], noAgent: [] as string[] }
+          return { dispatched: [] as string[], noAgent: [] as string[], plan: {} as Record<string, number>, invSize: 0 }
         })
-        log.info("skill dispatch pass", { sessionID: this.sessionID, dispatched: r.dispatched.length, noAgent: r.noAgent.join(",") })
+        SkillDispatchLog.record(this.sessionID, "plan", { invSize: r.invSize, plan: r.plan, dispatched: r.dispatched, noAgent: r.noAgent })
       } while (this.dirty)
     } finally {
       this.running = false
@@ -101,6 +102,7 @@ export class SkillInspectionRunner {
   private async spawn(job: SkillDispatch.Job, model: Model): Promise<void> {
     const child = await Session.create({ parentID: this.sessionID, title: `Inspect ${job.category} (@${job.agent})` })
     await InspectionTranscript.recordDispatch({ sessionID: this.sessionID, childSessionID: child.id, agent: job.agent, label: job.category, model })
+    SkillDispatchLog.record(this.sessionID, "dispatch", { category: job.category, agent: job.agent, child: child.id, units: job.units.length })
     const run = SessionPrompt.prompt({ sessionID: child.id, agent: job.agent, model, parts: [{ type: "text", text: job.prompt }] })
     run.catch(() => {})
     try {
@@ -129,8 +131,11 @@ export class SkillInspectionRunner {
         if (n >= MAX_UNIT_ATTEMPTS) {
           SkillCoverage.record(this.sessionID, u, "not_applicable", { by: "floor-cap", outcome: `not recorded after ${n} dispatches` })
           this.attempts.delete(key)
+          SkillDispatchLog.record(this.sessionID, "cap", { category: job.category, skill: u.skill, target: u.target, attempts: n })
         }
       }
+      const covered = job.units.filter((u) => done.has(SkillCoverage.key(u))).length
+      SkillDispatchLog.record(this.sessionID, "complete", { category: job.category, outcome: "examined", units: job.units.length, recorded: covered, outstanding: job.units.length - covered })
       // Per-category sentinel carrying the inventory size at run time (outcome) as the re-hunt watermark:
       // a skill-less category records that it ran this session, and is re-dispatched only once the captured
       // traffic grows past this watermark (SkillDispatch re-hunt threshold), not every ingest-settle (#94).
@@ -143,6 +148,7 @@ export class SkillInspectionRunner {
     } catch (e) {
       void InspectionTranscript.completeDispatch(child.id, "failed")
       log.warn("skill specialist errored", { sessionID: this.sessionID, category: job.category, err: String(e) })
+      SkillDispatchLog.record(this.sessionID, "complete", { category: job.category, outcome: "failed", err: String(e).slice(0, 160) })
     }
   }
 

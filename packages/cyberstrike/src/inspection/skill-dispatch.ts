@@ -141,7 +141,7 @@ export namespace SkillDispatch {
     // All agent-backed categories (#94): every one is dispatched at least once per session so each angle
     // hunts the traffic, even a category with no floor skill. Omit to dispatch only floor-matched categories.
     categories?: () => Promise<string[]>
-  }): Promise<{ dispatched: string[]; noAgent: string[] }> {
+  }): Promise<{ dispatched: string[]; noAgent: string[]; plan: Record<string, number>; invSize: number }> {
     // floorDefs/methodologyDefs are SYNC and do NOT build the skill index. The runner fires at
     // ingest-settle, which can be before any skill-tool use has lazily built it — so without this the
     // floor is empty and nothing dispatches. ensureBuilt is idempotent (no-op once built).
@@ -161,6 +161,8 @@ export namespace SkillDispatch {
         if (last === undefined || invSize - last >= REHUNT_THRESHOLD) toDispatch[c] = []
       }
     }
-    return dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs(), inventorySize: invSize })
+    const result = await dispatch(toDispatch, { ...opts, methodology: SkillIndex.methodologyDefs(), inventorySize: invSize })
+    const plan = Object.fromEntries(Object.entries(toDispatch).map(([c, u]) => [c, u.length]))
+    return { ...result, plan, invSize }
   }
 }

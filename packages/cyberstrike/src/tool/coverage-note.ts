@@ -8,6 +8,7 @@ import { WebInspect } from "../session/web/web-inspect"
 import { resolveProvider } from "@/cloud/provider-registry"
 import { SkillCoverage } from "../inspection/skill-coverage"
 import { SkillIndex } from "../skill/index-engine"
+import { SkillDispatchLog } from "../inspection/skill-dispatch-log"
 
 // The set of web WSTG specialist agent names — the hypothesis gate applies only to them (other domains'
 // specialists keep their own flow). Cached; the web provider registers these.
@@ -127,13 +128,16 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
     // from the index; skipped silently if the skill isn't an indexed floor skill (plain CoverageNote only).
     if (params.skill) {
       const cat = SkillIndex.get(params.skill)?.category
-      if (cat)
+      if (cat) {
+        const root = Session.root(ctx.sessionID)
         SkillCoverage.record(
-          Session.root(ctx.sessionID),
+          root,
           { skill: params.skill, category: cat, scope: params.scope === "wide" ? "host" : "endpoint", target: params.asset, host: params.asset },
           "tested",
           { by: ctx.agent, outcome: params.note?.slice(0, 200) },
         )
+        SkillDispatchLog.record(root, "coverage", { category: cat, skill: params.skill, target: params.asset, scope: params.scope, by: ctx.agent })
+      }
     }
     return {
       title: `Coverage: ${params.class} @ ${params.asset} (${params.scope})`,
