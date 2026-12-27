@@ -72,7 +72,9 @@ const takeSuffix = (input: string, maximumBytes: number) => {
 }
 
 const preview = (text: string, maxLines: number, maxBytes: number) => {
-  const lines = text.split("\n")
+  // Defensive: a tool whose run() resolves to undefined (e.g. a lookup-by-id that found nothing) yields
+  // undefined output here; splitting it threw "undefined is not an object (text.split)". Treat as empty.
+  const lines = (text ?? "").split("\n")
   const headLines = Math.ceil(maxLines / 2)
   const tailLines = Math.floor(maxLines / 2)
   const sampled =

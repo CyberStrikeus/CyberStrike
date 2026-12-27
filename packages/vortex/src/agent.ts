@@ -201,7 +201,12 @@ export const agentCapabilities: Capability[] = [
     name: "vortex_inspect",
     description: "Get the full, verbatim raw request+response of ONE transaction by id — the exact bytes, for evidence and for crafting the next probe.",
     input: z.object({ id: z.string() }).strict(),
-    run: (api, a) => api.inspect((a as { id: string }).id),
+    // Never return undefined: an unknown id (e.g. a key_hash or a stale id) otherwise produced undefined
+    // tool output downstream and crashed on text.split. Return a clear not-found message instead.
+    run: (api, a) => {
+      const id = (a as { id: string }).id
+      return api.inspect(id) ?? { request: `No captured transaction with id "${id}". Use a transaction id from vortex_query / vortex_leads / vortex_inject_points, not a key_hash.`, response: undefined }
+    },
   },
   {
     name: "vortex_query",
