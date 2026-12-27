@@ -318,6 +318,14 @@
     void aicur.offsetWidth
     aicur.classList.add("pulse")
   }
+  // Clear the AI's synthetic cursor/ring/bubble immediately. Called when the driver is no longer the AI
+  // (human took over, or idle) so the last-pointed overlay doesn't linger over the page the human is now
+  // driving — NOT gated on hueOn (it must hide even a currently-shown overlay).
+  function hideAiOverlay() {
+    aicur.classList.remove("on", "thinking", "pulse")
+    airing.classList.remove("show")
+    aibubble.classList.remove("show")
+  }
 
   // --- Role identity layer (Phase 2) ----------------------------------------
   // A spawned profile carries a role (from #__cs_cred). Show a persistent role-colored
@@ -1125,6 +1133,7 @@
     dock.classList.toggle("capturing", attached)
     dock.classList.toggle("cap-on", attached) // red satellite: record ● → stop ■
     applyDriverHue(driver)
+    if (driver !== "ai") hideAiOverlay() // the AI cursor/ring/bubble must vanish the instant the human (or idle) takes the wheel
     // One consistent capture label across both entry points (the settings CTA and the red
     // record wing): "Stop Record" while capturing, else "Start Record" — plus the profile's
     // role when one is assigned, so a spawned role browser never reads "unauthenticated".
