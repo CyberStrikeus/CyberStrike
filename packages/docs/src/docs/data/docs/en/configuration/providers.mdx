@@ -515,6 +515,37 @@ These are **already bundled** — just set the API-key environment variable and 
 }
 ```
 
+### Sidehop
+
+[Sidehop](https://sidehop.com/) hosts open models, uncensored ones included, which are less likely to refuse authorized security testing. Create a key in the [dashboard](https://sidehop.com/dashboard/keys/), set `SIDEHOP_API_KEY`, and add the models you want:
+
+```json title="~/.config/cyberstrike/cyberstrike.json"
+{
+  "provider": {
+    "sidehop": {
+      "name": "Sidehop",
+      "api": "https://api.sidehop.com/v1",
+      "options": { "apiKey": "{env:SIDEHOP_API_KEY}" },
+      "models": {
+        "deepseek-v4.1-flash-1214-uncensored": {
+          "name": "DeepSeek V4.1 Flash 1214 Uncensored",
+          "tool_call": true,
+          "limit": { "context": 1000000, "output": 16384 }
+        },
+        "glm-5.3": {
+          "name": "GLM-5.3",
+          "tool_call": true,
+          "limit": { "context": 1048576, "output": 16384 }
+        }
+      }
+    }
+  },
+  "model": "sidehop/deepseek-v4.1-flash-1214-uncensored"
+}
+```
+
+For client data, turn on **Zero data retention** for the key in the dashboard. Its requests then only go to providers that keep neither prompts nor answers. Both models above have it; GLM-5.3 costs more with it.
+
 ### Azure OpenAI
 
 ```json title="~/.config/cyberstrike/cyberstrike.json"
