@@ -276,6 +276,9 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
                   <Match when={hackbrowserStatus()!.phase === "completed"}>
                     <text fg={theme.success}>✓ Completed</text>
                   </Match>
+                  <Match when={hackbrowserStatus()!.phase === "stopped"}>
+                    <text fg={theme.warning}>■ Stopped</text>
+                  </Match>
                   <Match when={hackbrowserStatus()!.phase === "failed"}>
                     <text fg={theme.error}>✗ Failed</text>
                   </Match>
@@ -295,7 +298,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
                     {requests().length === 1 ? "" : "s"}
                   </text>
                 </Show>
-                <Show when={hackbrowserStatus()!.phase === "completed"}>
+                <Show when={hackbrowserStatus()!.phase === "completed" || hackbrowserStatus()!.phase === "stopped"}>
                   <text fg={theme.textMuted}>
                     {pages().length} page
                     {pages().length === 1 ? "" : "s"}

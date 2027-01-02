@@ -101,7 +101,7 @@ export type State = {
   session_hackbrowser_status: {
     [sessionID: string]: {
       sessionID: string
-      phase: "starting" | "crawling" | "completed" | "failed"
+      phase: "starting" | "crawling" | "completed" | "stopped" | "failed"
       targetUrl: string
       pagesExplored: number
       capturedEndpoints: number

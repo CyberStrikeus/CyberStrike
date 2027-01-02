@@ -208,7 +208,8 @@ async function evaluate(root: string): Promise<void> {
         const hb = HackbrowserStatus.get(root)
         if (hb && (hb.phase === "starting" || hb.phase === "crawling")) {
           const m = await import("@/tool/hackbrowser-launcher")
-          if (!m.stopHackbrowser(root)) HackbrowserStatus.set(root, { ...hb, phase: "completed", finishedAt: Date.now() })
+          // The assessment is over, so this teardown is a `stopped` run, not a completed one (#114).
+          if (!m.stopHackbrowser(root)) HackbrowserStatus.set(root, { ...hb, phase: "stopped", finishedAt: Date.now() })
         }
       } catch (e) {
         log.debug("hackbrowser reconcile failed (ignored)", { sessionID: root, err: String(e) })
