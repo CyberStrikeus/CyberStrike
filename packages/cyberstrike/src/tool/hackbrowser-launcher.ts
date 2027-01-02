@@ -108,6 +108,7 @@ export async function launchHackbrowser(opts: LauncherOptions): Promise<KickOffR
   }
 
   v2Runs.set(opts.sessionID, { target: opts.target, startedAt: Date.now() })
+  armShutdownStop()
   HackbrowserStatus.set(opts.sessionID, {
     sessionID: opts.sessionID,
     phase: "crawling",
@@ -154,6 +155,28 @@ export function stopHackbrowser(sessionID: string): boolean {
     startedAt: run.startedAt,
   })
   return true
+}
+
+// Server shutdown (#113): a background crawl can outlive the turn that started it, so on
+// SIGTERM/SIGINT every active run is stopped through the graceful path (close its
+// profiles, mark the run finished) before the process dies.
+//
+// Armed once, on the first launch, so a process that never runs hackbrowser keeps the
+// plain default signal behaviour. Like SpawnedProfiles.armExitCleanup, each handler runs
+// the (synchronous) teardown, then removes itself and RE-RAISES the signal: teardown never
+// changes how the process exits, so a TUI handler or the default disposition still runs.
+let armed = false
+function armShutdownStop(): void {
+  if (armed) return
+  armed = true
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    const handler = () => {
+      for (const sessionID of [...v2Runs.keys()]) stopHackbrowser(sessionID)
+      process.removeListener(sig, handler)
+      process.kill(process.pid, sig)
+    }
+    process.on(sig, handler)
+  }
 }
 
 /** Whether a hackbrowser run is active for the given session. */
