@@ -49,6 +49,7 @@ export function Header() {
   const session = createMemo(() => sync.session.get(route.sessionID)!)
   const messages = createMemo(() => sync.data.message[route.sessionID] ?? [])
   const queueStatus = createMemo(() => sync.data.session_queue_status?.[route.sessionID])
+  const goal = createMemo(() => sync.data.goal?.[route.sessionID])
 
   const cost = createMemo(() => {
     const total = pipe(
@@ -155,6 +156,16 @@ export function Header() {
             <box flexDirection={narrow() ? "column" : "row"} justifyContent="space-between" gap={1}>
               <Title session={session} />
               <box flexDirection="row" gap={2} flexShrink={0}>
+                <Show when={goal()?.status === "active"}>
+                  <text fg={theme.warning} wrapMode="none" flexShrink={0}>
+                    ◎ Goal active{goal()!.turns > 0 ? ` · turn ${goal()!.turns}/${goal()!.maxTurns}` : ""}
+                  </text>
+                </Show>
+                <Show when={goal()?.status === "paused" || goal()?.status === "limited"}>
+                  <text fg={theme.textMuted} wrapMode="none" flexShrink={0}>
+                    ⏸ Goal {goal()!.status}
+                  </text>
+                </Show>
                 <Show when={queueStatus()?.paused}>
                   <text fg={theme.textMuted} wrapMode="none" flexShrink={0}>
                     ⏸ Queue paused — {queueStatus()!.pending} pending

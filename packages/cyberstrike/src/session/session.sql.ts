@@ -79,6 +79,22 @@ export const TodoTable = sqliteTable(
   ],
 )
 
+export const GoalTable = sqliteTable("session_goal", {
+  session_id: text()
+    .primaryKey()
+    .references(() => SessionTable.id, { onDelete: "cascade" }),
+  condition: text().notNull(),
+  status: text().notNull(),
+  turns: integer().notNull(),
+  max_turns: integer().notNull(),
+  no_progress: integer().notNull(),
+  last_reason: text(),
+  last_evaluated: text(),
+  time_started: integer().notNull(),
+  time_completed: integer(),
+  ...Timestamps,
+})
+
 export const VulnerabilityTable = sqliteTable(
   "vulnerability",
   {

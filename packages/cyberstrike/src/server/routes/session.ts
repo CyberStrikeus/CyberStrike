@@ -12,6 +12,7 @@ import { SessionQueueStatus } from "@/session/queue-status"
 import { HackbrowserStatus } from "@/session/hackbrowser-status"
 import { SessionSummary } from "@/session/summary"
 import { Todo } from "../../session/todo"
+import { Goal } from "../../session/goal"
 import { Vulnerability } from "../../session/vulnerability"
 import { render as renderPoster, generate as generatePoster } from "../../poster/poster"
 import { Instance } from "../../project/instance"
@@ -743,6 +744,35 @@ export const SessionRoutes = lazy(() =>
         const sessionID = c.req.valid("param").sessionID
         const todos = await Todo.get(sessionID)
         return c.json(todos)
+      },
+    )
+    .get(
+      "/:sessionID/goal",
+      describeRoute({
+        summary: "Get session goal",
+        description: "Retrieve the persistent /goal completion condition for a session, if any.",
+        operationId: "session.goal",
+        responses: {
+          200: {
+            description: "Goal state",
+            content: {
+              "application/json": {
+                schema: resolver(Goal.Info.nullable()),
+              },
+            },
+          },
+          ...errors(400, 404),
+        },
+      }),
+      validator(
+        "param",
+        z.object({
+          sessionID: z.string().meta({ description: "Session ID" }),
+        }),
+      ),
+      async (c) => {
+        const sessionID = c.req.valid("param").sessionID
+        return c.json(Goal.get(sessionID) ?? null)
       },
     )
     .get(

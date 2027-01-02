@@ -1262,6 +1262,16 @@ export namespace Config {
             .describe("Token buffer for compaction. Leaves enough window to avoid overflow during compaction."),
         })
         .optional(),
+      goal: z
+        .object({
+          max_turns: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe("Maximum number of evaluated turns before a goal is ended (default: 20)"),
+        })
+        .optional(),
       experimental: z
         .object({
           disable_paste_summary: z.boolean().optional(),

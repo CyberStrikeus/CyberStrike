@@ -24,6 +24,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
   const session = createMemo(() => sync.session.get(props.sessionID)!)
   const diff = createMemo(() => sync.data.session_diff[props.sessionID] ?? [])
   const todo = createMemo(() => sync.data.todo[props.sessionID] ?? [])
+  const goal = createMemo(() => sync.data.goal?.[props.sessionID] ?? null)
   const vulnerability = createMemo(() => sync.data.vulnerability[props.sessionID] ?? [])
   const vulnGroups = createMemo(() => {
     const all = vulnerability()
@@ -475,6 +476,27 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
               </box>
             </Show>
             {/* LSP section hidden — will enable for source code review */}
+            <Show when={goal()}>
+              <box>
+                <box flexDirection="row" gap={1}>
+                  <text fg={theme.text}>
+                    <b>Goal</b>
+                  </text>
+                  <text fg={goal()!.status === "active" ? theme.warning : theme.textMuted}>{goal()!.status}</text>
+                </box>
+                <text fg={theme.text} wrapMode="word">
+                  {goal()!.condition}
+                </text>
+                <text fg={theme.textMuted}>
+                  turns {goal()!.turns}/{goal()!.maxTurns}
+                </text>
+                <Show when={goal()!.lastReason}>
+                  <text fg={theme.textMuted} wrapMode="word">
+                    {goal()!.lastReason}
+                  </text>
+                </Show>
+              </box>
+            </Show>
             <Show when={todo().length > 0 && todo().some((t) => t.status !== "completed")}>
               <box>
                 <box
