@@ -89,3 +89,28 @@ export const TargetProfileTable = sqliteTable(
   },
   (table) => [uniqueIndex("target_profile_session_idx").on(table.session_id)],
 )
+
+// Skill-engagement ledger (#94, hypothesis code-force). One row per (engagement, agent, skill): what an
+// agent actually DID with a skill it pulled — loaded it, tested with it, or judged it not-applicable (with
+// a reason, e.g. pulled an IIS skill but the stack is nginx). This (a) code-forces that coverage for a
+// skill is only recordable once that skill was really LOADED (not just "some skill searched"), and (b)
+// gives the per-agent/per-category accounting: pulled vs applicable vs tested vs untested.
+export const SkillUsageTable = sqliteTable(
+  "skill_usage",
+  {
+    id: text().primaryKey(),
+    session_id: text()
+      .notNull()
+      .references(() => SessionTable.id, { onDelete: "cascade" }),
+    agent: text().notNull(),
+    skill: text().notNull(),
+    category: text(), // the skill's category, as the index reports it
+    status: text().notNull(), // "loaded" | "tested" | "not_applicable"
+    reason: text(), // why not_applicable (the agent's judgement), or a short tested note
+    ...Timestamps,
+  },
+  (table) => [
+    uniqueIndex("skill_usage_unit_idx").on(table.session_id, table.agent, table.skill),
+    index("skill_usage_session_idx").on(table.session_id),
+  ],
+)

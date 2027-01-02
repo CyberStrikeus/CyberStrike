@@ -67,4 +67,30 @@ const sent = cov.filter((c) => c.skill === "__ran__")
 const units = cov.filter((c) => c.skill !== "__ran__")
 console.log(`  kategori-sentinel: ${sent.map((c) => c.category).join(", ") || "-"}`)
 for (const c of units) console.log(`  ${c.category}/${c.skill}: ${c.n}× [${c.status}]`)
+
+// 4) Skill-engagement ledger (skill_usage) — per agent/category: pulled vs tested vs n/a vs untested.
+// This is the "agent X çekti 100, test etti 60, uygulanmaz 10, dokunmadı 30" picture.
+console.log(`\n-- skill_usage (agent skill defteri: çekti / test etti / uygulanmaz / dokunmadı) --`)
+try {
+  const usage = db.query("SELECT agent,category,status,count(*) n FROM skill_usage WHERE session_id=? GROUP BY agent,category,status ORDER BY agent,category").all(SID) as any[]
+  if (!usage.length) console.log("  (kayıt yok — bu engagement'ta skill load edilmedi ya da eski run)")
+  else {
+    const by = new Map<string, { pulled: number; tested: number; na: number; untested: number }>()
+    for (const r of usage) {
+      const k = `${r.agent}\u0000${r.category ?? "(kategorisiz)"}`
+      const t = by.get(k) ?? { pulled: 0, tested: 0, na: 0, untested: 0 }
+      t.pulled += r.n
+      if (r.status === "tested") t.tested += r.n
+      else if (r.status === "not_applicable") t.na += r.n
+      else t.untested += r.n
+      by.set(k, t)
+    }
+    for (const [k, t] of by) {
+      const [agent, cat] = k.split("\u0000")
+      console.log(`  ${agent} / ${cat}: çekti=${t.pulled} test=${t.tested} uygulanmaz=${t.na} dokunmadı=${t.untested}`)
+    }
+  }
+} catch {
+  console.log("  (skill_usage tablosu yok — migration bu DB'de henüz çalışmamış)")
+}
 db.close()

@@ -9,6 +9,7 @@ import { SkillContext } from "../skill/context"
 import { KillChain } from "../skill/killchain"
 import { PermissionNext } from "../permission/next"
 import { SkillUse } from "../session/web/skill-use"
+import { SkillUsage } from "../inspection/skill-usage"
 import { Agent } from "../agent/agent"
 
 const accessibleCache = new Map<string, Skill.Info[]>()
@@ -218,6 +219,9 @@ export const SkillTool = Tool.define("skill", async (ctx) => {
       })
 
       SkillContext.load(params.name)
+      // Ledger the load (#94): records that THIS agent pulled THIS skill into context, so coverage for it
+      // is later recordable (the code-force) and the per-agent/category accounting can tell pulled from tested.
+      SkillUsage.loaded(ctx.sessionID, ctx.agent ?? "", params.name, skill.category)
 
       const dir = path.dirname(skill.location)
       const base = pathToFileURL(dir).href

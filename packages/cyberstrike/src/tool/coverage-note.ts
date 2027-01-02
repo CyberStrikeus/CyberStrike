@@ -7,6 +7,7 @@ import { SkillUse } from "../session/web/skill-use"
 import { WebInspect } from "../session/web/web-inspect"
 import { resolveProvider } from "@/cloud/provider-registry"
 import { SkillCoverage } from "../inspection/skill-coverage"
+import { SkillUsage } from "../inspection/skill-usage"
 import { SkillIndex } from "../skill/index-engine"
 import { SkillDispatchLog } from "../inspection/skill-dispatch-log"
 
@@ -96,12 +97,39 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
         "The skill-driven FLOOR unit you are closing: the exact skill name from your MANDATORY checklist " +
           "(e.g. broken-access-control, xss-cross-site-scripting). Set this for EACH checklist skill+asset " +
           "you work — it marks that floor unit covered. A unit you never record stays outstanding and is " +
-          "re-dispatched until done, so coverage reflects what you ACTUALLY tested, not that you stopped.",
+          "re-dispatched until done, so coverage reflects what you ACTUALLY tested, not that you stopped. " +
+          "You must have LOADED this skill (`skill load <name>`) first — recording coverage for a skill you " +
+          "never loaded is refused.",
+      ),
+    applicable: z
+      .boolean()
+      .optional()
+      .describe(
+        "Default true. Set to FALSE when you loaded `skill` but, after reading it, it does NOT apply to this " +
+          "target (e.g. you pulled an IIS skill but the stack is nginx) — put the reason in `note`. This closes " +
+          "the floor unit as not-applicable WITHOUT requiring worked hypotheses, and is counted separately from " +
+          "tested in the per-skill accounting. Only use it when the skill genuinely does not apply — not to skip work.",
       ),
   }),
   async execute(params, ctx) {
-    // Hypothesis gate: web specialists must work a todo list of hypotheses before closing a cell.
-    if ((await webSpecialists()).has(ctx.agent)) {
+    const isWeb = (await webSpecialists()).has(ctx.agent)
+    const notApplicable = params.applicable === false
+    // Code-force (#94): you can only record coverage for a skill you actually LOADED this engagement — not
+    // just "some skill searched once". Closes the loophole where any skill pull satisfied the gate. Applies
+    // to the not-applicable verdict too: you must have READ the skill to judge it doesn't apply.
+    if (isWeb && params.skill && !SkillUsage.wasLoaded(ctx.sessionID, ctx.agent ?? "", params.skill))
+      return {
+        title: "record_coverage_note — refused",
+        output:
+          `Refused: you have not loaded the skill "${params.skill}" this engagement. Run ` +
+          `\`skill load ${params.skill}\`, READ it, and only then record a verdict — coverage for a skill you ` +
+          "never loaded is a false record.",
+        metadata: { asset: params.asset, class: params.class, scope: params.scope, id: "" },
+      }
+    // Hypothesis gate: a normal (tested) coverage note by a web specialist needs pulled skills + a worked
+    // hypothesis todo list. A not-applicable verdict skips it — there is nothing to test — but still needed
+    // the skill loaded (checked above) and a reason in `note`.
+    if (!notApplicable && isWeb) {
       const refusal = hypothesisGate(Todo.get(ctx.sessionID), SkillUse.has(ctx.sessionID))
       if (refusal)
         return {
@@ -122,10 +150,10 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
     // Testing this request's endpoint closes any pending retests queued for it, so the
     // retest queue drains as coverage accrues (deterministic completion, plan A).
     if (params.request_id) WebInspect.completeForRequest(Session.root(ctx.sessionID), params.request_id)
-    // Skill-driven floor completeness (#94/#13): mark THIS floor unit covered in skill_coverage — keyed
-    // by (skill, target), so coverage counts only units the agent actually recorded, not a blanket
-    // on-completion mark. Units never recorded stay outstanding → re-dispatched. Skill's category comes
-    // from the index; skipped silently if the skill isn't an indexed floor skill (plain CoverageNote only).
+    // Skill-driven floor completeness (#94/#13): mark THIS floor unit in skill_coverage — keyed by
+    // (skill, target), so coverage counts only units the agent actually recorded, not a blanket on-completion
+    // mark. tested vs not_applicable per the verdict; both close the unit. Also ledger the skill verdict in
+    // skill_usage (#94) so the per-agent/category accounting can tell pulled from tested from ruled-out.
     if (params.skill) {
       const cat = SkillIndex.get(params.skill)?.category
       if (cat) {
@@ -133,15 +161,21 @@ export const RecordCoverageNoteTool = Tool.define("record_coverage_note", {
         SkillCoverage.record(
           root,
           { skill: params.skill, category: cat, scope: params.scope === "wide" ? "host" : "endpoint", target: params.asset, host: params.asset },
-          "tested",
+          notApplicable ? "not_applicable" : "tested",
           { by: ctx.agent, outcome: params.note?.slice(0, 200) },
         )
-        SkillDispatchLog.record(root, "coverage", { category: cat, skill: params.skill, target: params.asset, scope: params.scope, by: ctx.agent })
+        SkillUsage.mark(ctx.sessionID, ctx.agent ?? "", params.skill, notApplicable ? "not_applicable" : "tested", {
+          reason: params.note?.slice(0, 200),
+          category: cat,
+        })
+        SkillDispatchLog.record(root, "coverage", { category: cat, skill: params.skill, target: params.asset, scope: params.scope, by: ctx.agent, applicable: !notApplicable })
       }
     }
     return {
-      title: `Coverage: ${params.class} @ ${params.asset} (${params.scope})`,
-      output: `Recorded — ${params.class} on ${params.asset} can be skipped${params.scope === "wide" ? " across this origin" : ""}. (${rec.id})`,
+      title: `Coverage: ${params.class} @ ${params.asset} (${params.scope})${notApplicable ? " — n/a" : ""}`,
+      output: notApplicable
+        ? `Recorded NOT-APPLICABLE — ${params.skill ?? params.class} does not apply to ${params.asset}; floor unit closed without testing. (${rec.id})`
+        : `Recorded — ${params.class} on ${params.asset} can be skipped${params.scope === "wide" ? " across this origin" : ""}. (${rec.id})`,
       metadata: { asset: params.asset, class: params.class, scope: params.scope, id: rec.id },
     }
   },
