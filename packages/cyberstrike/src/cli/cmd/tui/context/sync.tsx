@@ -356,6 +356,20 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       }
     }
 
+    // Refresh the inspection lifecycle snapshot (phase + activity sources + queue counts).
+    // Event-driven updates are best-effort; polling this keeps the sidebar phase/counts accurate
+    // even when a `session.phase` event is missed or a phase event's payload lacks counts.
+    async function refreshLifecycle(sessionID: string) {
+      try {
+        const http = (sdk.client as any).client as { get: (opts: { url: string }) => Promise<{ data?: any }> }
+        const r = await http.get({ url: `/session/${sessionID}/inspection/lifecycle` })
+        const lifecycle = r?.data as (typeof store)["inspection_lifecycle"][string] | undefined
+        if (lifecycle && typeof lifecycle.phase === "string") setStore("inspection_lifecycle", sessionID, lifecycle)
+      } catch {
+        /* ignore — sidebar keeps the last lifecycle snapshot */
+      }
+    }
+
     sdk.event.listen((e) => {
       const event = e.details
       switch (event.type) {
@@ -643,14 +657,22 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
               flags: it.evidence,
             })),
           )
+          void refreshLifecycle(raw.properties.sessionID)
           break
-        case "session.phase":
-          setStore("inspection_lifecycle", raw.properties.sessionID, {
-            phase: raw.properties.phase,
-            sources: [],
-            counts: { pending: 0, examined: 0, total: 0 },
-          })
+        case "session.phase": {
+          const sessionID = raw.properties.sessionID as string
+          if (store.inspection_lifecycle?.[sessionID]) {
+            setStore("inspection_lifecycle", sessionID, "phase", raw.properties.phase)
+          } else {
+            setStore("inspection_lifecycle", sessionID, {
+              phase: raw.properties.phase,
+              sources: [],
+              counts: { pending: 0, examined: 0, total: 0 },
+            })
+          }
+          void refreshLifecycle(sessionID)
           break
+        }
       }
     })
 
@@ -766,6 +788,8 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       refreshCaptures,
       // Poll the Vortex-sourced signals for a session (sidebar Vortex Signals view, issue #14).
       refreshSignals,
+      // Refresh the inspection lifecycle snapshot (phase/sources/counts).
+      refreshLifecycle,
       get status() {
         return store.status
       },

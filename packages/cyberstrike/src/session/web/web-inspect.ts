@@ -1,7 +1,7 @@
 import z from "zod"
 import { Database, eq, and } from "@/storage/db"
 import { RequestTable } from "@/session/session.sql"
-import { getWebInspection } from "@/inspection/web-bridge"
+import { ensureWebInspection, getWebInspection } from "@/inspection/web-bridge"
 import type { Evidence, InspectionTarget } from "@cyberstrike-io/plugin"
 
 // Drop-in facade over the domain-agnostic InspectionQueue (issue #19). Preserves the exact WebRetest
@@ -147,12 +147,14 @@ export namespace WebInspect {
 
   // ── write ─────────────────────────────────────────────────────────
   export function flag(input: { sessionID: string; keyHash: string; type: FlagType; value: string; priority?: Priority }): boolean {
+    ensureWebInspection(input.sessionID)
     const q = getWebInspection(input.sessionID).queue
     const evidence: Evidence = { type: input.type, value: input.value, priority: input.priority ?? "medium" }
     return q.flag(targetOf(metaFor(input.sessionID, input.keyHash)), evidence)
   }
 
   export function flagMatching(input: { sessionID: string; type: FlagType; value: string; priority?: Priority; match: (e: EndpointMeta) => boolean }): number {
+    ensureWebInspection(input.sessionID)
     const q = getWebInspection(input.sessionID).queue
     const evidence: Evidence = { type: input.type, value: input.value, priority: input.priority ?? "medium" }
     let changed = 0

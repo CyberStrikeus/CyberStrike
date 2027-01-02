@@ -31,7 +31,7 @@ import { WebObject } from "../../session/web/web-object"
 import { WebFunction } from "../../session/web/web-function"
 import { WebInspect } from "../../session/web/web-inspect"
 import { WellKnown } from "../../session/web/well-known"
-import { ensureWebInspection, getWebInspection, addWebActivitySource, ensureAssessmentNotifier, ensureWatchdog, armWatchdog } from "../../inspection"
+import { ensureWebInspection, getWebInspection, peekWebInspection, addWebActivitySource, ensureAssessmentNotifier, ensureWatchdog, armWatchdog } from "../../inspection"
 import { ApiProbe } from "../../session/web/api-probe"
 import { WebScope } from "../../session/web/scope"
 import { UiObservation } from "../../session/web/ui-observation"
@@ -1980,7 +1980,7 @@ export const SessionRoutes = lazy(() =>
       validator("param", z.object({ sessionID: z.string() })),
       async (c) => {
         const sessionID = c.req.valid("param").sessionID
-        const inst = getWebInspection(sessionID)
+        const inst = peekWebInspection(sessionID)
         if (!inst) return c.json({ phase: "idle" as const, sources: [], counts: { pending: 0, examined: 0, total: 0 } })
         return c.json(inst.lifecycle.snapshot())
       },

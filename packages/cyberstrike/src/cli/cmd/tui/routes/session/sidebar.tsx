@@ -80,6 +80,13 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
   const functions = createMemo(() => sync.data.web_function[props.sessionID] ?? [])
   const retests = createMemo(() => sync.data.web_retest[props.sessionID] ?? [])
   const lifecycle = createMemo(() => sync.data.inspection_lifecycle[props.sessionID])
+  // Only surface the Phase row when there is real inspection activity (or a completed/queued
+  // inspection). A fresh chat session has no web-inspection lifecycle, so showing a permanent
+  // "Idle" row is misleading.
+  const lifecycleVisible = createMemo(() => {
+    const lc = lifecycle()
+    return lc && (lc.phase !== "idle" || lc.counts.total > 0) ? lc : undefined
+  })
   const messages = createMemo(() => sync.data.message[props.sessionID] ?? [])
   const queueStatus = createMemo(() => sync.data.session_queue_status?.[props.sessionID])
   const hackbrowserStatus = createMemo(() => sync.data.session_hackbrowser_status?.[props.sessionID])
@@ -115,9 +122,11 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
     if (!sid) return
     void sync.refreshCaptures(sid)
     void sync.refreshSignals(sid)
+    void sync.refreshLifecycle(sid)
     capturesTimer = setInterval(() => {
       void sync.refreshCaptures(sid)
       void sync.refreshSignals(sid)
+      void sync.refreshLifecycle(sid)
     }, 2000)
   })
   onCleanup(() => clearInterval(capturesTimer))
@@ -895,7 +904,7 @@ export function Sidebar(props: { sessionID: string; overlay?: boolean }) {
                 </Show>
               </box>
             </Show>
-            <Show when={lifecycle()}>
+            <Show when={lifecycleVisible()}>
               {(lc) => {
                 const phaseLabel = () => {
                   const p = lc().phase
