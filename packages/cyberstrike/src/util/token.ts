@@ -1,5 +1,7 @@
+import { safeStringify } from "./safe-stringify"
+
 export namespace Token {
-  const RATIOS: Record<string, number> = {
+  const RATIOS: Record<string, number> & { default: number } = {
     anthropic: 3.5,
     openai: 3.5,
     deepseek: 3.3,
@@ -7,32 +9,30 @@ export namespace Token {
     default: 3.5,
   }
 
-  // Base64 data URIs (embedded images/files, e.g. from the `read` tool's
-  // attachments) are not proportional to their encoded character length once
-  // tokenized by the model — a vision model tokenizes pixels/patches, not
-  // base64 text. Counting raw base64 length at the text ratio above
-  // overestimates image-bearing messages by 2-3 orders of magnitude, which
-  // can trigger the pre-flight overflow check (session/prompt.ts) and force
-  // compaction on turns that are nowhere near the real context limit.
-  //
-  // Strip data URIs out of the character count and charge a flat
-  // per-attachment estimate instead. 1600 is a conservative middle-of-the-
-  // road approximation for a single image across common vision APIs; exact
-  // cost varies by resolution/provider, but it is orders of magnitude closer
-  // to reality than counting the base64 text itself.
-  const DATA_URI = /data:[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/g
-  const ESTIMATED_TOKENS_PER_ATTACHMENT = 1600
+  const ATTACHMENT_TOKENS = 1600
+  const DATA_URI = /^data:[^,]+;base64,[A-Za-z0-9+/]+={0,2}$/i
+  const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
   export function estimate(input: string, providerID?: string): number {
     const ratio = RATIOS[providerID ?? "default"] ?? RATIOS["default"]
-    const text = input || ""
+    return Math.max(0, Math.round((input || "").length / ratio))
+  }
+
+  // Omit encoded bytes only in the estimate. Never rewrite the request or
+  // discount base64 examples in ordinary text, tool logs or the system prompt.
+  export function estimateMessages(messages: unknown, system = "") {
     let attachments = 0
-    const stripped = text.replace(DATA_URI, () => {
+    const text = safeStringify(messages, function (this: Record<string, unknown>, key, value) {
+      if (typeof value !== "string") return value
+      // Stored file parts use url; converted user messages use data.
+      const file = this.type === "file" && (key === "url" || key === "data") && DATA_URI.test(value)
+      // MessageV2.toModelMessages strips the URI prefix for native tool media.
+      const media = this.type === "media" && key === "data" && typeof this.mediaType === "string" && BASE64.test(value)
+      if (!file && !media) return value
       attachments++
       return ""
     })
-    const textTokens = Math.round(stripped.length / ratio)
-    const attachmentTokens = attachments * ESTIMATED_TOKENS_PER_ATTACHMENT
-    return Math.max(0, textTokens + attachmentTokens)
+    if (text === "[unserializable]") return estimate(text + system)
+    return estimate(text + system) + attachments * ATTACHMENT_TOKENS
   }
 }
