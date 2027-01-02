@@ -913,7 +913,8 @@ function snippet(text: string | undefined): string | undefined {
 // pending>0 (so escalation never starts). So under the flag, signal ROUTING is off. Signals are still
 // GENERATED (Vortex corpus / UI / agent vortex_query) — only their dispatch-driving is removed here; the
 // full generation teardown is #8, after its consumers are reconciled.
-const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH === "1" || process.env.CYBERSTRIKE_SKILL_DISPATCH === "true"
+// Default ON (opt-OUT via CYBERSTRIKE_SKILL_DISPATCH=0 / "false") — must match web-bridge.ts.
+const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH !== "0" && process.env.CYBERSTRIKE_SKILL_DISPATCH !== "false"
 
 function bridgeSignals(sessionID: string, store: TrafficStore, signals: Signal[]): number {
   if (SKILL_DISPATCH) return 0

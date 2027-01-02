@@ -83,11 +83,11 @@ interface Inst {
 }
 const instances = new Map<string, Inst>()
 
-// Skill-driven dispatch (#94) migration switch. When set, ingest-settle drives the per-category skill
-// floor (SkillInspectionRunner) INSTEAD of the signal-fed queue dispatcher; everything downstream
-// (triage, escalation, lifecycle) is unchanged. Temporary scaffolding: #8 removes the signal path and
-// makes this the only one. Default OFF so the current behavior is untouched until a live test validates.
-const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH === "1" || process.env.CYBERSTRIKE_SKILL_DISPATCH === "true"
+// Skill-driven dispatch (#94) migration switch. Ingest-settle drives the per-category skill floor
+// (SkillInspectionRunner) INSTEAD of the signal-fed queue dispatcher; everything downstream (triage,
+// escalation, lifecycle) is unchanged. Now the DEFAULT — the signal path is opt-OUT via
+// CYBERSTRIKE_SKILL_DISPATCH=0 (or "false") while #8 still keeps that fallback around.
+const SKILL_DISPATCH = process.env.CYBERSTRIKE_SKILL_DISPATCH !== "0" && process.env.CYBERSTRIKE_SKILL_DISPATCH !== "false"
 
 // Get-or-create the per-session instance WITHOUT starting the dispatcher/lifecycle. The queue is safe
 // to flag + read from here; nothing dispatches. Used by the WebInspect facade so a flag stays passive
