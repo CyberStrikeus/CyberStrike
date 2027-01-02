@@ -42,11 +42,11 @@ export interface ParsedRequest {
   // Faz 1: structural key-shape hash of a JSON body (values STRIPPED). The REST
   // dedup discriminator; bodyHash is demoted to the value side. undefined for non-JSON.
   bodyKeyHash: string | undefined
-  // Protocol/operation enrichment for body-dispatched APIs (GraphQL, JSON-RPC).
-  // Undefined for plain REST. When set, opKeyHash is the per-operation dedup key
-  // (values stripped) that REPLACES bodyHash in dedup so same-operation calls
-  // collapse while distinct operations stay distinct.
-  protocol: string | undefined // "graphql" | "jsonrpc"
+  // Protocol/operation enrichment for body/header-dispatched APIs (GraphQL, JSON-RPC,
+  // Next.js Server Actions). Undefined for plain REST. When set, opKeyHash is the
+  // per-operation dedup key (values stripped) that REPLACES bodyHash in dedup so
+  // same-operation calls collapse while distinct operations stay distinct.
+  protocol: string | undefined // "graphql" | "jsonrpc" | "nextjs-action"
   operation: string | undefined // human label, e.g. "mutation:deleteUser"
   opKeyHash: string | undefined
   // Faz 2: raw request body, surfaced so the slot extractor can pull concrete

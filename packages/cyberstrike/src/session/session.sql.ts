@@ -172,8 +172,9 @@ export const RequestTable = sqliteTable(
     norm_source: text(), // "tier1" | "tier2" | "tier3" | "failed"
     // Protocol/operation enrichment (nullable — REST rows leave these null).
     // op_key_hash is the per-operation dedup key (values stripped) used in place
-    // of body_hash for GraphQL/JSON-RPC so each operation is its own unit.
-    protocol: text(), // "graphql" | "jsonrpc"
+    // of body_hash for GraphQL/JSON-RPC/Next.js Server Actions so each operation is
+    // its own unit.
+    protocol: text(), // "graphql" | "jsonrpc" | "nextjs-action"
     operation: text(), // human label, e.g. "mutation:deleteUser"
     op_key_hash: text(),
     // Unified structural identity (Faz 0). Explicit materialization of the dedup

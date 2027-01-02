@@ -45,13 +45,16 @@ export function parseRawRequest({ raw, scheme }: ParseInput): ParsedRequest {
   // for non-JSON, where the value-bearing bodyHash remains the fallback.
   const bodyKeyHash = bodyKeyShapeHash(body, bodyContentType)
 
-  // Body/header-dispatched protocols (GraphQL, JSON-RPC): derive a per-operation
-  // identity so each operation is its own dedup unit. Undefined ⇒ plain REST.
+  // Body/header-dispatched protocols (GraphQL, JSON-RPC, Next.js Server Actions):
+  // derive a per-operation identity so each operation is its own dedup unit.
+  // Undefined ⇒ plain REST.
   const op = extractOperation({
     method,
     bodyContentType,
     body,
     query: targetUrl.search.replace(/^\?/, ""),
+    path: canonicalPath,
+    nextAction: findHeaderValue(lines, "next-action"),
   })
 
   return {
