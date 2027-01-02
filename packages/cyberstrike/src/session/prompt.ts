@@ -21,7 +21,6 @@ import { Plugin } from "../plugin"
 import BUILD_SWITCH from "../session/prompt/build-switch.txt"
 import MAX_STEPS from "../session/prompt/max-steps.txt"
 import { defer } from "../util/defer"
-import { safeStringify } from "../util/safe-stringify"
 import { ToolRegistry } from "../tool/registry"
 import { LazyToolRegistry } from "../tool/lazy-registry"
 import { MCP } from "../mcp"
@@ -868,7 +867,7 @@ export namespace SessionPrompt {
           : MessageV2.filterExcluded(sessionMessages, lastUser.id),
         model,
       )
-      const preflightEstimate = Token.estimate(safeStringify(modelMessages) + system.join(""))
+      const preflightEstimate = Token.estimateMessages(modelMessages, system.join(""))
       const preflightLimit = model.limit.input
         ? model.limit.input
         : model.limit.context - ProviderTransform.maxOutputTokens(model)
