@@ -379,7 +379,7 @@
     "parse5": "8.0.1",
     "pino": "10.4.0",
     "playwright-core": "1.64.1",
-    "plist": "5.0.0",
+    "plist": "5.0.1",
     "saxes": "6.0.0",
     "semver": "7.8.5",
     "smol-toml": "1.9.0",
